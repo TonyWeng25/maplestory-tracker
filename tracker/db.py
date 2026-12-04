@@ -1,0 +1,153 @@
+"""SQLite storage: schema, upserts and analysis views."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DB = ROOT / "data" / "maplestory.db"
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+
+-- One row per tracked character (identity + latest known world/class)
+CREATE TABLE IF NOT EXISTS characters (
+    name        TEXT PRIMARY KEY,
+    region      TEXT NOT NULL,
+    world_id    INTEGER,
+    world_name  TEXT,
+    job         TEXT,
+    img_url     TEXT,
+    first_seen  TEXT,
+    last_seen   TEXT
+);
+
+-- One row per character per day (re-running the same day replaces the row)
+CREATE TABLE IF NOT EXISTS snapshots (
+    character            TEXT NOT NULL REFERENCES characters(name),
+    snapshot_date        TEXT NOT NULL,          -- YYYY-MM-DD (UTC)
+    fetched_at           TEXT NOT NULL,          -- ISO timestamp UTC
+    level                INTEGER,
+    exp                  INTEGER,                -- EXP inside the current level
+    exp_pct              REAL,                   -- % of the current level
+    total_exp            INTEGER,                -- lifetime EXP (computed from the EXP table)
+    job                  TEXT,
+    world_id             INTEGER,
+    rank_overall         INTEGER,                -- region, all worlds
+    rank_overall_change  INTEGER,
+    rank_world           INTEGER,
+    rank_world_change    INTEGER,
+    rank_job             INTEGER,                -- region, same class
+    rank_job_change      INTEGER,
+    exp_week             INTEGER,                -- EXP gained this ranking week (Nexon)
+    rank_week            INTEGER,
+    exp_month            INTEGER,                -- EXP gained this ranking month (Nexon)
+    rank_month           INTEGER,
+    legion_level         INTEGER,
+    raid_power           INTEGER,
+    rank_legion          INTEGER,
+    achievement_score    INTEGER,
+    achievement_tier     INTEGER,
+    rank_achievement     INTEGER,
+    fame                 INTEGER,
+    rank_fame            INTEGER,
+    PRIMARY KEY (character, snapshot_date)
+);
+
+-- Data no public source exposes: entered by hand (CLI, notebook or GitHub form)
+CREATE TABLE IF NOT EXISTS weekly_manual (
+    character    TEXT NOT NULL REFERENCES characters(name),
+    week_start   TEXT NOT NULL,                  -- Monday of the week, YYYY-MM-DD
+    culvert      INTEGER,
+    flag_race    INTEGER,
+    note         TEXT,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (character, week_start)
+);
+
+-- Daily view: EXP gained since the previous snapshot, normalised per day
+CREATE VIEW IF NOT EXISTS v_progress AS
+SELECT
+    s.*,
+    s.level + COALESCE(s.exp_pct, 0) / 100.0                     AS level_decimal,
+    LAG(s.snapshot_date) OVER w                                  AS prev_date,
+    s.total_exp - LAG(s.total_exp) OVER w                        AS exp_gained,
+    julianday(s.snapshot_date) - julianday(LAG(s.snapshot_date) OVER w) AS days_elapsed,
+    (s.total_exp - LAG(s.total_exp) OVER w)
+        / NULLIF(julianday(s.snapshot_date) - julianday(LAG(s.snapshot_date) OVER w), 0)
+                                                                 AS exp_per_day,
+    s.level - LAG(s.level) OVER w                                AS levels_gained
+FROM snapshots s
+WINDOW w AS (PARTITION BY s.character ORDER BY s.snapshot_date);
+
+-- Latest snapshot per character
+CREATE VIEW IF NOT EXISTS v_latest AS
+SELECT p.* FROM v_progress p
+JOIN (SELECT character, MAX(snapshot_date) d FROM snapshots GROUP BY character) m
+  ON m.character = p.character AND m.d = p.snapshot_date;
+
+-- Level-up events (first day each level was observed)
+CREATE VIEW IF NOT EXISTS v_level_ups AS
+SELECT character, level, MIN(snapshot_date) AS reached_on
+FROM snapshots GROUP BY character, level;
+"""
+
+SNAPSHOT_COLS = [
+    "character", "snapshot_date", "fetched_at", "level", "exp", "exp_pct", "total_exp",
+    "job", "world_id", "rank_overall", "rank_overall_change", "rank_world",
+    "rank_world_change", "rank_job", "rank_job_change", "exp_week", "rank_week",
+    "exp_month", "rank_month", "legion_level", "raid_power", "rank_legion",
+    "achievement_score", "achievement_tier", "rank_achievement", "fame", "rank_fame",
+]
+
+
+def connect(path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def upsert_character(conn, name, region, world_id, world_name, job, img_url, day):
+    conn.execute(
+        """
+        INSERT INTO characters (name, region, world_id, world_name, job, img_url, first_seen, last_seen)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET
+            region=excluded.region,
+            world_id=COALESCE(excluded.world_id, world_id),
+            world_name=COALESCE(excluded.world_name, world_name),
+            job=COALESCE(excluded.job, job),
+            img_url=COALESCE(excluded.img_url, img_url),
+            last_seen=excluded.last_seen
+        """,
+        (name, region, world_id, world_name, job, img_url, day, day),
+    )
+
+
+def upsert_snapshot(conn, row: dict) -> None:
+    cols = ", ".join(SNAPSHOT_COLS)
+    marks = ", ".join("?" for _ in SNAPSHOT_COLS)
+    conn.execute(
+        f"INSERT OR REPLACE INTO snapshots ({cols}) VALUES ({marks})",
+        [row.get(c) for c in SNAPSHOT_COLS],
+    )
+
+
+def upsert_weekly(conn, character, week_start, culvert=None, flag_race=None, note=None, now=None):
+    """Insert or update a week; fields left as None keep their previous value."""
+    conn.execute(
+        """
+        INSERT INTO weekly_manual (character, week_start, culvert, flag_race, note, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(character, week_start) DO UPDATE SET
+            culvert   = COALESCE(excluded.culvert, culvert),
+            flag_race = COALESCE(excluded.flag_race, flag_race),
+            note      = COALESCE(excluded.note, note),
+            updated_at= excluded.updated_at
+        """,
+        (character, week_start, culvert, flag_race, note, now),
+    )

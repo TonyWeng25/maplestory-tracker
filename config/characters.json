@@ -1,0 +1,6 @@
+{
+  "_comment": "Personnages suivis. 'name' = nom exact in-game. 'region' = 'eu' ou 'na'. Le monde et la classe sont détectés automatiquement.",
+  "characters": [
+    { "name": "Saffronyx", "region": "eu", "label": "Main" }
+  ]
+}

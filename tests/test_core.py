@@ -1,0 +1,80 @@
+"""Run with: python -m pytest -q"""
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from tracker import collector, db, levels
+
+FIXTURE = Path(__file__).parent / "fixtures" / "saffronyx_2026-12-04.json"
+
+
+def test_exp_table_complete():
+    assert sorted(levels.exp_to_next()) == list(range(1, 300))
+    assert levels.cumulative_at_level()[300] < 2**53  # stays exact in JavaScript
+
+
+def test_total_exp_roundtrip():
+    for lvl, exp in [(1, 0), (200, 1_000_000), (294, 239_672_638_617_841), (299, 5)]:
+        assert levels.level_from_total(levels.total_exp(lvl, exp)) == (lvl, exp)
+
+
+def test_exp_pct():
+    assert levels.exp_pct(294, 239_672_638_617_841) == 55.622
+    assert levels.exp_pct(300, 0) is None
+
+
+def test_build_snapshot_from_real_api_payload():
+    raw = json.loads(FIXTURE.read_text())["responses"]["Saffronyx"]
+    s = collector.build_snapshot("Saffronyx", raw, datetime(2026, 12, 4, tzinfo=timezone.utc))
+    assert (s["level"], s["job"], s["world_id"]) == (294, "Night Lord", 46)
+    assert (s["rank_overall"], s["rank_world"], s["rank_job"]) == (390, 266, 38)
+    assert s["exp_week"] == 34_922_340_178_679
+    assert (s["legion_level"], s["raid_power"]) == (10_055, 989_684_332)
+    assert (s["achievement_score"], s["fame"]) == (26_150, 222)
+
+
+def test_missing_secondary_board_is_tolerated():
+    raw = json.loads(FIXTURE.read_text())["responses"]["Saffronyx"]
+    raw["legion"] = None
+    s = collector.build_snapshot("Saffronyx", raw, datetime(2026, 12, 4, tzinfo=timezone.utc))
+    assert s["legion_level"] is None and s["level"] == 294
+
+
+def test_progress_view_computes_daily_gain(tmp_path):
+    conn = db.connect(tmp_path / "t.db")
+    db.upsert_character(conn, "A", "eu", 46, "Solis", "Hero", None, "2026-01-01")
+    for d, total in [("2026-01-01", 1_000), ("2026-01-03", 5_000)]:
+        db.upsert_snapshot(conn, {"character": "A", "snapshot_date": d, "fetched_at": d,
+                                  "level": 200, "exp": 0, "total_exp": total})
+    rows = conn.execute("SELECT exp_gained, exp_per_day FROM v_progress ORDER BY snapshot_date").fetchall()
+    assert rows[1]["exp_gained"] == 4_000 and rows[1]["exp_per_day"] == 2_000
+
+
+def test_collect_end_to_end_with_mocked_api(tmp_path, monkeypatch):
+    """Full collect() path: HTTP layer mocked with the real payloads, DB + raw dump checked."""
+    from tracker import nexon
+    raw = json.loads(FIXTURE.read_text())["responses"]["Saffronyx"]
+    board_of = {"world": "world", "job": "job", "legion": "legion", "achievement": "achievement", "fame": "fame"}
+
+    class Resp:
+        status_code = 200
+        def __init__(self, row): self._row = row
+        def json(self): return {"totalCount": 1, "ranks": [self._row]}
+
+    def fake_get(self, url, params=None, timeout=None):
+        board = url.rsplit("/", 1)[-1]
+        key = {"legendary": "overall", "weekly": "weekly", "monthly": "monthly"}[params["id"]] \
+            if board == "overall" else board_of[board]
+        return Resp(raw[key])
+
+    monkeypatch.setattr(nexon.requests.Session, "get", fake_get)
+    monkeypatch.setattr(nexon.NexonClient, "delay", 0)
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps({"characters": [{"name": "saffronyx", "region": "eu"}]}))
+    snaps = collector.collect(tmp_path / "t.db", cfg, raw_dump=tmp_path / "raw.json")
+    assert len(snaps) == 1 and snaps[0]["character"] == "Saffronyx"
+    conn = db.connect(tmp_path / "t.db")
+    row = conn.execute("SELECT * FROM v_latest").fetchone()
+    assert (row["level"], row["rank_job"], row["legion_level"], row["fame"]) == (294, 38, 10_055, 222)
+    assert json.loads((tmp_path / "raw.json").read_text())["responses"]["saffronyx"]["overall"]["level"] == 294

@@ -1,0 +1,64 @@
+# Formulaire de saisie hebdomadaire (Culvert / Flag Race) :
+# onglet Actions → "Saisie hebdomadaire" → Run workflow → remplir les champs.
+name: Saisie hebdomadaire
+
+on:
+  workflow_dispatch:
+    inputs:
+      character:
+        description: "Personnage (nom exact)"
+        required: true
+        default: "Saffronyx"
+      culvert:
+        description: "Score Culvert"
+        required: false
+      flag_race:
+        description: "Score Flag Race"
+        required: false
+      week:
+        description: "Un jour de la semaine visée, AAAA-MM-JJ (vide = semaine en cours)"
+        required: false
+      note:
+        description: "Note libre (optionnel)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tracker-data
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Enregistrement
+        env:
+          CHAR: ${{ inputs.character }}
+          CULVERT: ${{ inputs.culvert }}
+          FLAG: ${{ inputs.flag_race }}
+          WEEK: ${{ inputs.week }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          args=(weekly -c "$CHAR")
+          [ -n "$CULVERT" ] && args+=(--culvert "$CULVERT")
+          [ -n "$FLAG" ]    && args+=(--flag "$FLAG")
+          [ -n "$WEEK" ]    && args+=(--week "$WEEK")
+          [ -n "$NOTE" ]    && args+=(--note "$NOTE")
+          python -m tracker "${args[@]}"
+          python -m tracker export
+      - name: Commit
+        run: |
+          git config user.name  "maple-tracker-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/maplestory.db data/export docs/data/dashboard.json
+          git diff --cached --quiet && exit 0
+          git commit -m "data: saisie hebdo ${{ inputs.character }}"
+          git push
