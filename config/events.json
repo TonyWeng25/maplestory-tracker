@@ -1,4 +1,0 @@
-{
-  "_comment": "In-game events used to measure their impact on your EXP/day (dashboard bands + notebooks/03_event_impact.ipynb). Dates are inclusive, YYYY-MM-DD. 'type' is free text: exp_boost, burning, patch, event... Add one entry per event, e.g. {\"name\": \"Winter Countdown\", \"start\": \"2026-12-17\", \"end\": \"2027-01-13\", \"type\": \"event\"}",
-  "events": []
-}

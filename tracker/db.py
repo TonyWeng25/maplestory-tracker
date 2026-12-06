@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,7 +61,6 @@ CREATE TABLE IF NOT EXISTS weekly_manual (
     character    TEXT NOT NULL REFERENCES characters(name),
     week_start   TEXT NOT NULL,                  -- Monday of the week, YYYY-MM-DD
     culvert      INTEGER,
-    flag_race    INTEGER,
     note         TEXT,
     updated_at   TEXT NOT NULL,
     PRIMARY KEY (character, week_start)
@@ -150,7 +150,16 @@ def connect(path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn) -> None:
+    """Drop columns of removed features from databases created by older versions."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(weekly_manual)")}
+    if "flag_race" in cols:                        # Flag Race tracking removed (Dec 2026)
+        conn.execute("ALTER TABLE weekly_manual DROP COLUMN flag_race")
+        conn.commit()
 
 
 def upsert_character(conn, name, region, world_id, world_name, job, img_url, day):
@@ -179,17 +188,17 @@ def upsert_snapshot(conn, row: dict) -> None:
     )
 
 
-def upsert_weekly(conn, character, week_start, culvert=None, flag_race=None, note=None, now=None):
+def upsert_weekly(conn, character, week_start, culvert=None, note=None, now=None):
     """Insert or update a week; fields left as None keep their previous value."""
     conn.execute(
         """
-        INSERT INTO weekly_manual (character, week_start, culvert, flag_race, note, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO weekly_manual (character, week_start, culvert, note, updated_at)
+        VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(character, week_start) DO UPDATE SET
             culvert   = COALESCE(excluded.culvert, culvert),
-            flag_race = COALESCE(excluded.flag_race, flag_race),
             note      = COALESCE(excluded.note, note),
             updated_at= excluded.updated_at
         """,
-        (character, week_start, culvert, flag_race, note, now),
+        (character, week_start, culvert, note,
+         now or datetime.now(timezone.utc).isoformat(timespec="seconds")),
     )

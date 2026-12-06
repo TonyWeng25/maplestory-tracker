@@ -111,8 +111,8 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = N
                             snap["snapshot_date"])
         db.upsert_snapshot(conn, snap)
         results.append(snap)
-        log.info("  ✓ Lv.%s (%.2f %%) · %s · %s · rank #%s",
-                 snap["level"], snap["exp_pct"] or 100, snap["job"],
+        log.info("  ✓ Lv.%s (%s) · %s · %s · rank #%s",
+                 snap["level"], "MAX" if snap["exp_pct"] is None else f"{snap['exp_pct']:.2f} %", snap["job"],
                  world_name(snap["world_id"]), snap["rank_overall"])
 
     conn.commit()

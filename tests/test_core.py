@@ -106,3 +106,35 @@ def test_demographics_count_matches_brute_force():
         assert got[f"ge_{t}"] == sum(r["level"] >= t for r in rows), t
     assert got["total"] == len(rows)
     assert FakeClient.calls < 60          # pure bisection would need ~60 for 5 thresholds
+
+
+def test_old_database_drops_flag_race_and_keeps_culvert(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE characters (name TEXT PRIMARY KEY, region TEXT NOT NULL, world_id INTEGER, world_name TEXT,
+                                 job TEXT, img_url TEXT, first_seen TEXT, last_seen TEXT);
+        CREATE TABLE weekly_manual (character TEXT NOT NULL, week_start TEXT NOT NULL, culvert INTEGER,
+                                    flag_race INTEGER, note TEXT, updated_at TEXT NOT NULL,
+                                    PRIMARY KEY (character, week_start));
+        INSERT INTO characters (name, region) VALUES ('A', 'eu');
+        INSERT INTO weekly_manual VALUES ('A', '2026-11-30', 156023, 1000, NULL, '2026-12-05');
+    """)
+    old.commit(); old.close()
+    conn = db.connect(path)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(weekly_manual)")}
+    assert "flag_race" not in cols
+    assert conn.execute("SELECT culvert FROM weekly_manual").fetchone()[0] == 156023
+    db.upsert_weekly(conn, "A", "2026-11-30", None, "note")      # None keeps the stored score
+    assert tuple(conn.execute("SELECT culvert, note FROM weekly_manual").fetchone()) == (156023, "note")
+
+
+def test_demo_database_builds_a_full_dashboard(tmp_path):
+    from tracker import demo, export
+    path = demo.generate(days=40, path=tmp_path / "demo.db")
+    d = export.build_dashboard(db_path=path, demo=True)
+    assert [c["name"] for c in d["characters"]][:1] == ["Saffronyx"]
+    for c in d["characters"]:
+        assert len(c["history"]) == 40 and c["benchmark"]["status"] == "ok"
+        assert all("flag_race" not in w for w in c["weekly"])

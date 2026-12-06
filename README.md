@@ -2,8 +2,8 @@
 
 Automatic daily tracking of **MapleStory GMS (EU/NA)** characters: history stored in **SQLite**,
 analysed in **Jupyter notebooks**, and shown on an interactive **web dashboard** (GitHub Pages) and an **Excel workbook**.
-On top of personal progression, it answers three community questions: *how fast do I level compared with
-players of my class?*, *do events really speed me up?* and *who plays what at endgame?*
+On top of personal progression, it answers two community questions: *how fast do I level compared with
+players of my class?* and *who plays what at endgame?*
 
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB) ![SQLite](https://img.shields.io/badge/SQLite-window%20functions-003B57) ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-daily%20%26%20weekly-2088FF) ![Chart.js](https://img.shields.io/badge/Chart.js-dashboard-FF6384)
 
@@ -20,8 +20,7 @@ players of my class?*, *do events really speed me up?* and *who plays what at en
 | **Legion** level, raid power, rank · **achievement** score · **fame** | Nexon rankings | daily |
 | **Class peers**: the ~100 characters ranked around each of yours | Nexon class ranking | daily |
 | **GMS demographics**: Lv 260/270/280/290/300 counts per class & world | Nexon class & world rankings | weekly |
-| **Culvert**, **Flag Race** | ✍️ entered by hand (no public source) | weekly |
-| **Events** (EXP boosts, Burning, patches) | ✍️ `config/events.json` | when they happen |
+| **Culvert score** | ✍️ entered by hand (no public source) | weekly |
 
 ## Analysis projects
 
@@ -29,8 +28,7 @@ players of my class?*, *do events really speed me up?* and *who plays what at en
 |---|---|---|
 | `01_progression.ipynb` | How am I progressing, when will I hit the next level / 300? | SQL window functions, rolling means, weekday profile, projection with uncertainty band |
 | `02_class_benchmark.ipynb` | Am I faster than players of my class at my level? | Percentiles, bootstrap CI, Wilcoxon signed-rank test |
-| `03_event_impact.ipynb` | Do events really increase my EXP/day? | Mann-Whitney U, bootstrap ratio of medians, log-linear model adjusted for weekends, interrupted time series |
-| `04_gms_demographics.ipynb` | Which classes dominate endgame, how deep is each class, Luna vs Solis? | Interpolation search over leaderboards, shares & ranks, chi-square test, week-over-week growth |
+| `03_gms_demographics.ipynb` | Which classes dominate endgame, how deep is each class, Luna vs Solis? | Interpolation search over leaderboards, shares & ranks, chi-square test, week-over-week growth |
 
 Notebooks fall back to a clearly labelled **simulated** database until enough real history exists.
 
@@ -40,19 +38,17 @@ Notebooks fall back to a clearly labelled **simulated** database until enough re
 flowchart LR
     A[Nexon GMS public<br/>ranking API] -->|daily: collect + peers| B[(SQLite<br/>data/maplestory.db)]
     A -->|weekly: demographics| B
-    F[GitHub form / CLI] -->|Culvert, Flag Race| B
-    E[config/events.json] --> C
+    F[GitHub form / CLI] -->|Culvert| B
     B -->|SQL views| C[python -m tracker export]
     C --> D[docs/data/*.json<br/>→ GitHub Pages dashboard]
     C --> X[data/export/*.xlsx · *.csv]
-    B --> N[notebooks/01-04]
+    B --> N[notebooks/01-03]
 ```
 
 ```
 maplestory-tracker/
 ├── .github/workflows/          ← daily snapshot, weekly GMS insights, weekly entry form, add a character
 ├── config/characters.json      ← tracked characters
-├── config/events.json          ← in-game events (for the event-impact analysis)
 ├── tracker/                    ← Python package
 │   ├── nexon.py                ranking API client (rate-limit aware)
 │   ├── collector.py            8 boards → 1 snapshot / character / day
@@ -63,7 +59,7 @@ maplestory-tracker/
 │   └── demo.py                 simulated history (separate database)
 ├── data/                       ← database + exports (committed by the bot)
 ├── docs/                       ← the website (GitHub Pages)
-├── notebooks/                  ← 01 → 04
+├── notebooks/                  ← 01 → 03
 └── tests/                      ← pytest, real API payloads as fixtures
 ```
 
@@ -74,7 +70,7 @@ pip install -r requirements-notebooks.txt     # or requirements.txt for collecti
 
 python -m tracker update                      # today's snapshot + class peers + exports
 python -m tracker demographics                # weekly GMS counts (~45 min, resumable)
-python -m tracker weekly -c Saffronyx --culvert 61500 --flag 1000
+python -m tracker weekly -c Saffronyx --culvert 61500
 python -m tracker add-character MyAlt --region eu --label Mule
 python -m tracker demo                        # simulated data to try the dashboard
 
@@ -87,13 +83,16 @@ python -m pytest -q
 1. **Make sure the `.github` folder is in the repository** (see *Troubleshooting* below).
 2. **Settings → Actions → General → Workflow permissions**: tick *Read and write permissions*.
 3. **Settings → Pages**: *Deploy from a branch*, branch `main`, folder **`/docs`**.
-4. **Actions → Daily snapshot → Run workflow** for the first run; it then runs every day at 19:37 UTC.
-5. **Actions → Weekly GMS insights → Run workflow** once to fill the GMS Insights tab (Mondays afterwards).
+4. **Actions → Daily snapshot → Run workflow** for the first run; it then runs every day at 00:00 UTC.
+5. **Actions → Weekly GMS insights → Run workflow** once to fill the GMS Insights tab (then every Thursday at 00:00 UTC).
+
+GitHub runs scheduled workflows on a best-effort basis: at busy times such as 00:00 UTC a run can start
+a few minutes (rarely up to an hour) late. The two schedules share one data lock, so on Thursdays the weekly job
+simply waits for the daily snapshot to finish.
 6. The site lives at `https://<user>.github.io/maplestory-tracker/`.
 
-**Weekly Culvert**: *Actions → Weekly entry → Run workflow* (works from the GitHub mobile app).
+**Weekly Culvert score**: *Actions → Weekly entry → Run workflow* (works from the GitHub mobile app).
 **New character**: *Actions → Add a character → Run workflow* — the name is checked against the rankings first.
-**Events**: add a line to `config/events.json`, e.g. `{"name": "Winter Countdown", "start": "2026-12-17", "end": "2027-01-13", "type": "event"}`.
 
 ## Troubleshooting
 
@@ -114,7 +113,7 @@ If you get blocked, wait an hour before retrying.
 |---|---|---|
 | `characters` | 1 / character | region, world, class, avatar, first/last snapshot |
 | `snapshots` | 1 / character / day | every collected metric (key: character + date) |
-| `weekly_manual` | 1 / character / week | Culvert, Flag Race, note (week = Monday) |
+| `weekly_manual` | 1 / character / week | Culvert score, note (week = Monday) |
 | `class_peers` | 1 / peer / day | the ~100 class-leaderboard neighbours of each character |
 | `demographics` | 1 / class or world / week | ranked characters and Lv 260/270/280/290/300 counts |
 | `v_progress` | 1 / character / day | + `level_decimal`, `exp_gained`, `exp_per_day` (`LAG` window functions) |

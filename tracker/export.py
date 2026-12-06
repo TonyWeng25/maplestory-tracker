@@ -16,7 +16,6 @@ from .nexon import world_name
 ROOT = Path(__file__).resolve().parent.parent
 DASHBOARD_JSON = ROOT / "docs" / "data" / "dashboard.json"
 INSIGHTS_JSON = ROOT / "docs" / "data" / "insights.json"
-EVENTS = ROOT / "config" / "events.json"
 EXPORT_DIR = ROOT / "data" / "export"
 
 
@@ -53,7 +52,8 @@ def _pace_over(hist: pd.DataFrame, days: int) -> float | None:
 def pace_and_eta(hist: pd.DataFrame) -> tuple[dict, dict]:
     last = hist.iloc[-1]
     p7, p30, pall = _pace_over(hist, 7), _pace_over(hist, 30), _pace_over(hist, 10_000)
-    basis, ref = "last 30 days", p30
+    span = (pd.Timestamp(last.snapshot_date) - pd.Timestamp(hist.iloc[0].snapshot_date)).days
+    basis, ref = f"last {min(30, span)} days", p30
     if ref is None and pd.notna(last.exp_week) and last.exp_week:
         # Only one snapshot so far: fall back on Nexon's weekly EXP board.
         ref, basis = float(last.exp_week) / 7, "estimate (Nexon weekly ranking)"
@@ -92,14 +92,6 @@ def _clean(v):
     return v
 
 
-def load_events(path: Path = EVENTS) -> list[dict]:
-    """In-game events (EXP boosts, Burning, patches) entered by hand in config/events.json."""
-    if not Path(path).exists():
-        return []
-    return [e for e in json.loads(Path(path).read_text(encoding="utf-8")).get("events", [])
-            if e.get("start") and e.get("name")]
-
-
 def benchmark(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, max_days: int = 7) -> dict | None:
     """Project 1 — where the character's EXP/day sits among its ~100 class-leaderboard neighbours.
 
@@ -133,11 +125,11 @@ def benchmark(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, max_days: int
     }
 
 
-def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False, events=None) -> dict:
+def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> dict:
     f = load_frames(db_path)
     cfg = {c["name"].lower(): c for c in load_config(config_path)} if Path(config_path).exists() else {}
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "demo": demo, "events": load_events() if events is None else events, "characters": []}
+           "demo": demo, "characters": []}
 
     for _, ch in f["characters"].iterrows():
         hist = f["progress"][f["progress"].character == ch["name"]].reset_index(drop=True)
@@ -167,8 +159,10 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False, event
             "history": history,
             "weekly": [{k: _clean(v) for k, v in w.items() if k != "character"}
                        for w in weekly.to_dict("records")],
+            # The first level seen is when tracking started, not a level-up
             "level_ups": [{"level": int(r.level), "date": r.reached_on}
-                          for r in f["level_ups"][f["level_ups"].character == ch["name"]].itertuples()],
+                          for r in f["level_ups"][f["level_ups"].character == ch["name"]].itertuples()
+                          if r.reached_on > hist.iloc[0].snapshot_date],
             "benchmark": json.loads(json.dumps(
                 benchmark({"name": ch["name"], "job": ch["job"], "region": ch["region"]}, hist, f["peers"]),
                 default=_clean)),
@@ -190,7 +184,12 @@ def write_dashboard(path: Path = DASHBOARD_JSON, **kw) -> Path:
 
 
 def build_insights(db_path=db.DEFAULT_DB) -> dict:
-    """Project 3 — GMS demographics: latest per-class / per-world counts + weekly history."""
+    """Project 2 — GMS demographics: latest per-class / per-world counts + weekly history.
+
+    A weekly run stopped halfway leaves a partial snapshot (it is resumable); partial dates are
+    kept out of the trend, and the latest *complete* snapshot is shown when there is one.
+    """
+    from .nexon import FINAL_JOBS
     conn = db.connect(db_path)
     demo = pd.read_sql_query("SELECT * FROM demographics ORDER BY snapshot_date", conn)
     tracked = pd.read_sql_query("SELECT DISTINCT job, region FROM characters", conn)
@@ -198,12 +197,14 @@ def build_insights(db_path=db.DEFAULT_DB) -> dict:
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "regions": {}}
     cols = ["total", "ge_260", "ge_270", "ge_280", "ge_290", "ge_300"]
     for region, d in demo.groupby("region"):
-        last = d.snapshot_date.max()
+        n_jobs = d[d.scope == "job"].groupby("snapshot_date").key.nunique()
+        complete = sorted(n_jobs[n_jobs >= len(FINAL_JOBS)].index)
+        last = complete[-1] if complete else d.snapshot_date.max()
         cur = d[d.snapshot_date == last]
-        hist = (d[d.scope == "job"].groupby("snapshot_date")[cols].sum().reset_index()
-                .rename(columns={"snapshot_date": "d"}))
+        hist = (d[(d.scope == "job") & d.snapshot_date.isin(complete)].groupby("snapshot_date")[cols].sum()
+                .reset_index().rename(columns={"snapshot_date": "d"}))
         out["regions"][region] = {
-            "date": last,
+            "date": last, "complete": bool(complete) and last == complete[-1],
             "jobs": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}}
                      for r in cur[cur.scope == "job"].itertuples()],
             "worlds": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}}
@@ -248,8 +249,10 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
 
     weekly = f["weekly"].drop(columns="updated_at").rename(columns={
         "character": "Character", "week_start": "Week (Monday)", "culvert": "Culvert",
-        "flag_race": "Flag Race", "note": "Note"})
-    ups = f["level_ups"].rename(columns={"character": "Character", "level": "Level",
+        "note": "Note"})
+    first = prog.groupby("character").snapshot_date.min()
+    ups = f["level_ups"][f["level_ups"].reached_on > f["level_ups"].character.map(first)]
+    ups = ups.rename(columns={"character": "Character", "level": "Level",
                                          "reached_on": "Reached on"})
     table = pd.DataFrame({"Level": list(levels.exp_to_next()),
                           "EXP to next level": list(levels.exp_to_next().values()),

@@ -1,7 +1,7 @@
 """Community data: class peers (benchmark) and GMS demographics.
 
 Both rely on the fact that the ranking API returns any 10-rank slice in one request
-(`page_index` = start rank), and that leaderboards are sorted by level then EXP.
+(`page_index` = start rank), and that leaderboards are sorted by lifetime EXP (level, then EXP).
 """
 
 from __future__ import annotations
@@ -27,8 +27,10 @@ def collect_peers(client: NexonClient, conn, characters: list[dict], day: str, s
     """Store the ~`size` characters around each tracked character in its class leaderboard."""
     done, stored = set(), 0
     for c in characters:
-        key = (c["job"], c["rank_job"] // size)        # two alts close in the same class share a window
-        if not c.get("job") or not c.get("rank_job") or key in done:
+        if not c.get("job") or not c.get("rank_job"):
+            continue
+        key = (c["job"], int(c["rank_job"]) // size)   # two alts close in the same class share a window
+        if key in done:
             continue
         done.add(key)
         for start in peer_window(int(c["rank_job"]), size):
@@ -50,7 +52,7 @@ def collect_peers(client: NexonClient, conn, characters: list[dict], day: str, s
     return stored
 
 
-# --------------------------------------------------------------------- project 3: demographics
+# --------------------------------------------------------------------- project 2: demographics
 class _Board:
     """Memoised access to one leaderboard, by start rank."""
 

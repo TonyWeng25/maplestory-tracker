@@ -27,7 +27,6 @@
   --series-2: #e76624;
   --series-3: #00a888;
   --series-4: #d28e05;
-  --event: rgba(139, 108, 255, .16);
   --shadow: 0 20px 50px -24px rgba(0, 0, 0, .7);
   --radius: 22px;
 }
@@ -53,7 +52,6 @@
     --series-2: #f47230;
     --series-3: #00b894;
     --series-4: #f2a600;
-    --event: rgba(139, 108, 255, .13);
     --shadow: 0 18px 40px -26px rgba(90, 40, 10, .45);
   }
 }
@@ -78,7 +76,6 @@
   --series-2: #f47230;
   --series-3: #00b894;
   --series-4: #f2a600;
-  --event: rgba(139, 108, 255, .13);
   --shadow: 0 18px 40px -26px rgba(90, 40, 10, .45);
 }
 
@@ -175,7 +172,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
   content: ""; position: absolute; bottom: 14px; left: 50%; width: 92px; height: 14px; transform: translateX(-50%);
   border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.45), transparent);
 }
-.sprite { width: 192px; height: 192px; image-rendering: pixelated; position: relative; z-index: 1; margin-bottom: -8px; }
+.sprite { width: 144px; height: 144px; image-rendering: pixelated; position: relative; z-index: 1; margin-bottom: 2px; }
 .char-card.on .sprite { animation: bob 2.6s ease-in-out infinite; }
 .sprite-ph {
   width: 92px; height: 92px; margin-bottom: 30px; border-radius: 28px; display: grid; place-items: center;
@@ -204,6 +201,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
 .g-2 { grid-template-columns: 1fr 1fr; }
 .g-3 { grid-template-columns: repeat(3, 1fr); }
 .g-21 { grid-template-columns: 2fr 1fr; }
+.g-21 { align-items: start; }
 @media (max-width: 960px) { .g-hero, .g-2, .g-3, .g-21 { grid-template-columns: 1fr; } }
 .section { margin-top: 16px; }
 
@@ -238,7 +236,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
   content: ""; position: absolute; bottom: 6px; left: 50%; width: 120px; height: 18px; transform: translateX(-50%);
   border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.5), transparent);
 }
-.hero-stage .sprite { width: 288px; height: 288px; margin-bottom: -26px; animation: bob 2.8s ease-in-out infinite; }
+.hero-stage .sprite { width: 192px; height: 192px; margin-bottom: 0; animation: bob 2.8s ease-in-out infinite; }
 .hero-stage .sprite-ph { width: 130px; height: 130px; font-size: 56px; margin-bottom: 40px; animation: bob 2.8s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: .75; transform: scale(1); } 50% { opacity: 1; transform: scale(1.06); } }
 .hero-body { min-width: 0; flex: 1; position: relative; }
@@ -292,7 +290,6 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--text-secondary); margin: -6px 0 12px; }
 .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); margin-right: 6px; vertical-align: -1px; }
 .legend .line::before { height: 3px; border-radius: 2px; vertical-align: 3px; width: 14px; }
-.legend .band::before { background: var(--event); border: 1px dashed var(--violet); width: 14px; }
 .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 
 /* ------------------------------------------------------------ benchmark */
@@ -357,6 +354,10 @@ tbody tr:hover { background: var(--surface-2); }
   .hero h2 { font-size: 28px; }
   .lvl .big { font-size: 50px; }
   .tile .v { font-size: 20px; }
+  .card-head .seg { width: 100%; justify-content: space-between; }
+  .card-head .seg button { padding: 6px 9px; font-size: 12.5px; }
+  .kpi { padding: 16px; }
+  .kpi .v { font-size: 25px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

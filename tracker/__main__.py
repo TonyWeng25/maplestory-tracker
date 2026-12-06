@@ -5,8 +5,8 @@
   demographics                count Lv 260/270/280/290/300 characters per class and world (~45 min, resumable)
   export                      write docs/data/*.json + data/export/*.xlsx/csv
   update                      collect + peers + export (what the daily GitHub Action runs)
-  weekly  -c NAME --culvert N [--flag N] [--week YYYY-MM-DD] [--note TXT]
-                              record Culvert / Flag Race (defaults to the current week)
+  weekly  -c NAME --culvert N [--week YYYY-MM-DD] [--note TXT]
+                              record the Culvert score (defaults to the current week)
   add-character NAME [--region eu|na] [--label TXT]
                               check NAME exists in the rankings, then add it to the config
   import-raw FILE [--date YYYY-MM-DD]
@@ -86,15 +86,15 @@ def cmd_update(a):
 def cmd_weekly(a):
     week = monday(date.fromisoformat(a.week) if a.week else datetime.now(timezone.utc).date())
     conn = db.connect(a.db)
-    exists = conn.execute("SELECT 1 FROM characters WHERE lower(name)=lower(?)", (a.character,)).fetchone()
-    if not exists:
+    row = conn.execute("SELECT name FROM characters WHERE lower(name)=lower(?)", (a.character,)).fetchone()
+    if not row:
         logging.error("'%s' is not in the database yet: run `collect` first.", a.character)
         return 1
-    name = conn.execute("SELECT name FROM characters WHERE lower(name)=lower(?)", (a.character,)).fetchone()[0]
-    db.upsert_weekly(conn, name, week.isoformat(), a.culvert, a.flag, a.note,
+    name = row[0]
+    db.upsert_weekly(conn, name, week.isoformat(), a.culvert, a.note,
                      datetime.now(timezone.utc).isoformat(timespec="seconds"))
     conn.commit()
-    logging.info("✓ %s · week of %s · Culvert=%s · Flag=%s", name, week, a.culvert, a.flag)
+    logging.info("✓ %s · week of %s · Culvert=%s", name, week, a.culvert)
     return 0
 
 
@@ -142,8 +142,7 @@ def cmd_import_raw(a):
 def cmd_demo(a):
     from . import demo
     path = demo.generate()
-    out = export.write_dashboard(path=ROOT / "docs" / "data" / "demo.json", db_path=path, demo=True,
-                                 events=demo.DEMO_EVENTS)
+    out = export.write_dashboard(path=ROOT / "docs" / "data" / "demo.json", db_path=path, demo=True)
     logging.info("Demo: %s + %s", path.relative_to(ROOT), out.relative_to(ROOT))
     return 0
 
@@ -160,8 +159,7 @@ def main(argv=None):
     sub.add_parser("update").set_defaults(fn=cmd_update)
     w = sub.add_parser("weekly")
     w.add_argument("-c", "--character", required=True)
-    w.add_argument("--culvert", type=int)
-    w.add_argument("--flag", type=int)
+    w.add_argument("--culvert", type=int, required=True)
     w.add_argument("--week", help="any day of the target week (default: current week)")
     w.add_argument("--note")
     w.set_defaults(fn=cmd_weekly)
