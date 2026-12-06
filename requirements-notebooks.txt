@@ -1,0 +1,6 @@
+# Extra packages for the analysis notebooks (not needed by the daily workflow)
+-r requirements.txt
+matplotlib>=3.8
+scipy>=1.11
+statsmodels>=0.14
+jupyter>=1.0
