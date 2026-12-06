@@ -1,7 +1,0 @@
-__pycache__/
-*.pyc
-.pytest_cache/
-.ipynb_checkpoints/
-.venv/
-# La base de démo se régénère avec `python -m tracker demo`
-data/demo.db
