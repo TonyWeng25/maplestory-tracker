@@ -78,3 +78,31 @@ def test_collect_end_to_end_with_mocked_api(tmp_path, monkeypatch):
     row = conn.execute("SELECT * FROM v_latest").fetchone()
     assert (row["level"], row["rank_job"], row["legion_level"], row["fame"]) == (294, 38, 10_055, 222)
     assert json.loads((tmp_path / "raw.json").read_text())["responses"]["saffronyx"]["overall"]["level"] == 294
+
+
+def test_demographics_count_matches_brute_force():
+    """Interpolation + bisection search returns the exact count with few requests."""
+    import random
+    from tracker import insights
+
+    random.seed(3)
+    totals = sorted((levels.cumulative_at_level()[200] + int(random.paretovariate(0.35) * 1e11)
+                     for _ in range(23_456)), reverse=True)
+    totals = [min(t, levels.cumulative_at_level()[300]) for t in totals]
+    rows = []
+    for i, t in enumerate(totals, 1):
+        lvl, exp = levels.level_from_total(t)
+        rows.append({"rank": i, "level": lvl, "exp": exp, "characterName": f"c{i}"})
+
+    class FakeClient:
+        calls = 0
+        def slice(self, board, start, **kw):
+            FakeClient.calls += 1
+            return len(rows), rows[start - 1:start - 1 + 10]
+
+    board = insights._Board(FakeClient(), "job")
+    got = insights.threshold_counts(board)
+    for t in insights.THRESHOLDS:
+        assert got[f"ge_{t}"] == sum(r["level"] >= t for r in rows), t
+    assert got["total"] == len(rows)
+    assert FakeClient.calls < 60          # pure bisection would need ~60 for 5 thresholds

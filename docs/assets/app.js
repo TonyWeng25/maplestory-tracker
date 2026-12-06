@@ -1,5 +1,5 @@
-/* Maple Tracker — tableau de bord statique (GitHub Pages).
- * Lit data/dashboard.json (données réelles) ou data/demo.json (?demo).
+/* Maple Tracker — static dashboard (GitHub Pages).
+ * Reads data/dashboard.json (live) or data/demo.json (?demo), plus data/insights.json (GMS demographics).
  */
 (() => {
   "use strict";
@@ -8,20 +8,23 @@
   const params = new URLSearchParams(location.search);
   const state = {
     source: params.has("demo") ? "demo" : "real",
+    view: params.get("view") || "characters",
+    active: params.get("c") || null,
+    threshold: Number(params.get("lv")) || 260,
     data: null,
-    active: params.get("c") || null,       // character name, or "__compare"
+    insights: null,
     charts: [],
   };
-  const COMPARE = "__compare";
 
   // ------------------------------------------------------------------ formatting
-  const nf = new Intl.NumberFormat("fr-FR");
-  const nf1 = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
-  const nf2 = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const dfLong = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-  const dfShort = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
+  const L = "en-GB";
+  const nf = new Intl.NumberFormat(L);
+  const nf1 = new Intl.NumberFormat(L, { maximumFractionDigits: 1 });
+  const nf2 = new Intl.NumberFormat(L, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const dfLong = new Intl.DateTimeFormat(L, { day: "numeric", month: "long", year: "numeric" });
+  const dfShort = new Intl.DateTimeFormat(L, { day: "numeric", month: "short" });
 
-  /** 4.81e12 -> "4,81 T" ; MapleStory players read EXP in B / T. */
+  /** 4.81e12 -> "4.81 T" — MapleStory players read EXP in B / T / Q. */
   function big(n) {
     if (n === null || n === undefined || Number.isNaN(n)) return "—";
     const a = Math.abs(n);
@@ -31,100 +34,170 @@
     if (a >= 1e6) return nf1.format(n / 1e6) + " M";
     return nf.format(Math.round(n));
   }
-  const int = (n) => (n === null || n === undefined ? "—" : nf.format(n));
+  const int = (n) => (n === null || n === undefined ? "—" : nf.format(Math.round(n)));
+  const pct = (n, d = 1) => (n === null || n === undefined ? "—" : new Intl.NumberFormat(L, { maximumFractionDigits: d }).format(n) + "%");
   const date = (s) => (s ? dfLong.format(new Date(s + "T00:00:00Z")) : "—");
   const dshort = (s) => (s ? dfShort.format(new Date(s + "T00:00:00Z")) : "—");
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const ordinal = (n) => { const s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
 
-  /** Rank change: positive gap = climbed (better). */
-  function rankDelta(gap) {
-    if (gap === null || gap === undefined || gap === 0) return `<span class="d">stable</span>`;
-    const up = gap > 0;
+  function rankDelta(gap) {          // Nexon's gap = new rank - old rank: negative = climbed
+    if (gap === null || gap === undefined || gap === 0) return `steady`;
+    const up = gap < 0;
     return `<span class="${up ? "up" : "down"}">${up ? "▲" : "▼"} ${int(Math.abs(gap))}</span>`;
   }
   function days(n) {
     if (n === null || n === undefined) return "—";
-    if (n < 1) return "< 1 jour";
-    if (n < 60) return `${nf.format(Math.round(n))} jours`;
-    if (n < 730) return `${nf1.format(n / 30.44)} mois`;
-    return `${nf1.format(n / 365.25)} ans`;
+    if (n < 1) return "< 1 day";
+    if (n < 60) return `${nf.format(Math.round(n))} days`;
+    if (n < 730) return `${nf1.format(n / 30.44)} months`;
+    return `${nf1.format(n / 365.25)} years`;
   }
 
-  // ------------------------------------------------------------------ theme
+  // ------------------------------------------------------------------ count-up animation
+  const FMT = { big, int, lvl: (v) => "Lv " + Math.round(v), pct2: (v) => nf2.format(v) + "%", ord: (v) => ordinal(Math.round(v)) };
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function countUp(root) {
+    root.querySelectorAll("[data-count]").forEach((el) => {
+      const to = Number(el.dataset.count), f = FMT[el.dataset.fmt || "int"];
+      if (!Number.isFinite(to) || reduced) { el.textContent = f(to); return; }
+      const t0 = performance.now(), dur = 900;
+      const step = (t) => {
+        const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+        el.textContent = f(to * e);
+        if (k < 1) requestAnimationFrame(step); else el.textContent = f(to);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+  const counter = (value, fmt = "int") =>
+    value === null || value === undefined ? "—" : `<span data-count="${value}" data-fmt="${fmt}">${FMT[fmt](value)}</span>`;
+
+  // ------------------------------------------------------------------ theme & colours
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const SERIES = ["--series-1", "--series-2", "--series-3", "--series-4"];
   const colorOf = (i) => css(SERIES[i % SERIES.length]);
-
-  function applyTheme(t) {
-    if (t) document.documentElement.dataset.theme = t;
-    try { t ? localStorage.setItem("mt-theme", t) : null; } catch (_) { /* storage blocked */ }
+  function rgba(hex, a) {
+    const h = hex.replace("#", ""), n = parseInt(h.length === 3 ? h.replace(/./g, "$&$&") : h, 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
-  try { const saved = localStorage.getItem("mt-theme"); if (saved) applyTheme(saved); } catch (_) {}
+  function applyTheme(t) {
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem("mt-theme", t); } catch (_) { /* storage blocked */ }
+  }
+  try { const saved = localStorage.getItem("mt-theme"); if (saved) document.documentElement.dataset.theme = saved; } catch (_) {}
   document.getElementById("theme").addEventListener("click", () => {
-    const dark = document.documentElement.dataset.theme
-      ? document.documentElement.dataset.theme === "dark"
-      : matchMedia("(prefers-color-scheme: dark)").matches;
-    applyTheme(dark ? "light" : "dark");
+    const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    applyTheme(cur === "dark" ? "light" : "dark");
     render();
   });
 
   // ------------------------------------------------------------------ data
+  async function getJson(file) {
+    const r = await fetch(file, { cache: "no-store" });
+    if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
+    return r.json();
+  }
   async function load() {
     const file = state.source === "demo" ? "data/demo.json" : "data/dashboard.json";
-    try {
-      const r = await fetch(file, { cache: "no-store" });
-      if (!r.ok) throw new Error(r.status);
-      state.data = await r.json();
-    } catch (e) {
-      state.data = { characters: [], error: `Impossible de lire ${file} (${e.message}).` };
-    }
+    const [d, ins] = await Promise.allSettled([getJson(file), getJson("data/insights.json")]);
+    state.data = d.status === "fulfilled" ? d.value : { characters: [], error: `Could not read ${file}.` };
+    state.insights = ins.status === "fulfilled" ? ins.value : null;
     state.data.characters.forEach((c, i) => (c._i = i));
     const names = state.data.characters.map((c) => c.name);
-    if (!names.includes(state.active) && state.active !== COMPARE) state.active = names[0] || null;
+    if (!names.includes(state.active)) state.active = names[0] || null;
     document.querySelectorAll("[data-source]").forEach((b) => b.classList.toggle("on", b.dataset.source === state.source));
     document.getElementById("demo-banner").hidden = state.source !== "demo";
     const gen = state.data.generated_at ? new Date(state.data.generated_at) : null;
+    const region = (state.data.characters[0]?.region || "eu").toUpperCase();
     document.getElementById("updated").textContent = gen
-      ? `Mis à jour le ${dfLong.format(gen)} à ${gen.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`
-      : "Aucune donnée";
+      ? `GMS ${region} · updated ${dfLong.format(gen)}, ${gen.toLocaleTimeString(L, { hour: "2-digit", minute: "2-digit" })}`
+      : "No data yet";
     render();
   }
+  function setUrl() {
+    const u = new URL(location.href);
+    state.source === "demo" ? u.searchParams.set("demo", "") : u.searchParams.delete("demo");
+    u.searchParams.set("view", state.view);
+    state.active ? u.searchParams.set("c", state.active) : u.searchParams.delete("c");
+    history.replaceState(null, "", u);
+  }
+  document.querySelectorAll("[data-source]").forEach((b) => b.addEventListener("click", () => {
+    state.source = b.dataset.source; setUrl(); load();
+  }));
+  document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
+    state.view = b.dataset.view; setUrl(); render(); scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+  }));
 
-  document.querySelectorAll("[data-source]").forEach((b) =>
-    b.addEventListener("click", () => {
-      state.source = b.dataset.source;
-      const u = new URL(location.href);
-      state.source === "demo" ? u.searchParams.set("demo", "") : u.searchParams.delete("demo");
-      history.replaceState(null, "", u);
-      load();
-    }));
+  // ------------------------------------------------------------------ Chart.js setup
+  if (window.Chart) {
+    Chart.defaults.font.family = "Manrope, system-ui, sans-serif";
+    Chart.defaults.font.size = 12;
+    // Shaded bands for in-game events (config/events.json)
+    Chart.register({
+      id: "eventBands",
+      beforeDatasetsDraw(chart, _a, opts) {
+        const evs = opts && opts.events, x = chart.scales.x;
+        if (!evs || !evs.length || !x || x.type !== "time") return;
+        const { ctx, chartArea: a } = chart;
+        ctx.save();
+        evs.forEach((e) => {
+          const s = Date.parse(e.start + "T00:00:00Z"), en = Date.parse((e.end || e.start) + "T00:00:00Z") + 864e5;
+          const x0 = Math.max(a.left, x.getPixelForValue(s)), x1 = Math.min(a.right, x.getPixelForValue(en));
+          if (x1 <= a.left || x0 >= a.right) return;
+          ctx.fillStyle = css("--event");
+          ctx.fillRect(x0, a.top, Math.max(2, x1 - x0), a.bottom - a.top);
+          ctx.fillStyle = css("--text-muted");
+          ctx.font = "700 10px Manrope, sans-serif";
+          if (x1 - x0 > 40) ctx.fillText(e.name.slice(0, Math.floor((x1 - x0) / 6)), x0 + 4, a.top + 11);
+        });
+        ctx.restore();
+      },
+    });
+    // Vertical marker (benchmark: "you are here")
+    Chart.register({
+      id: "marker",
+      afterDatasetsDraw(chart, _a, opts) {
+        if (!opts || opts.x === undefined || opts.x === null) return;
+        const { ctx, chartArea: a } = chart, xs = chart.scales.x;
+        const px = xs.getPixelForValue(opts.x);
+        ctx.save();
+        ctx.strokeStyle = css("--maple-2"); ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke();
+        ctx.setLineDash([]); ctx.fillStyle = css("--text-primary"); ctx.font = "800 11px Manrope, sans-serif";
+        ctx.textAlign = px > (a.left + a.right) / 2 ? "right" : "left";
+        ctx.fillText(opts.label || "you", px + (ctx.textAlign === "right" ? -6 : 6), a.top + 12);
+        ctx.restore();
+      },
+    });
+  }
 
-  // ------------------------------------------------------------------ charts (Chart.js)
-  function baseOptions({ yReverse = false, yTitle = "", yFmt = (v) => v, tip = null } = {}) {
+  function baseOptions({ yReverse = false, yFmt = (v) => v, tip = null, events = null, time = true } = {}) {
     const text = css("--text-secondary"), grid = css("--grid");
     return {
-      responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
+      responsive: true, maintainAspectRatio: false,
+      animation: reduced ? false : { duration: 900, easing: "easeOutQuart" },
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: { display: false },
+        eventBands: { events },
         tooltip: {
-          backgroundColor: css("--surface-1"), titleColor: css("--text-primary"), bodyColor: css("--text-primary"),
-          borderColor: css("--border"), borderWidth: 1, padding: 10, boxPadding: 4, usePointStyle: true,
+          backgroundColor: css("--surface-solid"), titleColor: css("--text-primary"), bodyColor: css("--text-primary"),
+          borderColor: css("--border-strong"), borderWidth: 1, padding: 12, boxPadding: 5, usePointStyle: true, cornerRadius: 12,
+          titleFont: { weight: "800" },
           callbacks: {
-            title: (items) => (items[0] ? date(items[0].raw.x) : ""),
-            label: tip || ((ctx) => ` ${ctx.dataset.label} : ${yFmt(ctx.parsed.y)}`),
+            title: (items) => (items[0] && time ? date(items[0].raw.x) : items[0]?.label ?? ""),
+            label: tip || ((ctx) => ` ${ctx.dataset.label}: ${yFmt(ctx.parsed.y)}`),
           },
         },
       },
       scales: {
-        x: {
-          type: "time", time: { unit: "day", tooltipFormat: "PP", displayFormats: { day: "d MMM", week: "d MMM", month: "MMM yy" } },
-          grid: { display: false }, border: { color: grid },
-          ticks: { color: text, maxRotation: 0, autoSkipPadding: 18 },
-        },
+        x: time ? {
+          type: "time", time: { unit: "day", displayFormats: { day: "d MMM", week: "d MMM", month: "MMM yy" } },
+          grid: { display: false }, border: { color: grid }, ticks: { color: text, maxRotation: 0, autoSkipPadding: 18 },
+        } : { grid: { display: false }, border: { color: grid }, ticks: { color: text } },
         y: {
           reverse: yReverse, grid: { color: grid }, border: { display: false },
-          title: { display: !!yTitle, text: yTitle, color: text },
           ticks: { color: text, callback: yFmt, maxTicksLimit: 6 },
         },
       },
@@ -133,22 +206,29 @@
 
   function mount(id, config) {
     const el = document.getElementById(id);
-    if (!el) return;
-    const points = config.data.datasets.reduce((n, ds) => n + ds.data.filter((p) => (p && typeof p === "object" ? p.y : p) != null).length, 0);
-    if (!points) {
-      el.parentElement.innerHTML = `<p class="empty">Pas encore de données — elles apparaîtront au fil des relevés.</p>`;
+    if (!el || !window.Chart) return;
+    const pts = config.data.datasets.reduce((n, ds) => n + ds.data.filter((p) => (p && typeof p === "object" ? p.y : p) != null).length, 0);
+    if (!pts) {
+      el.parentElement.innerHTML = `<p class="empty">No data yet — it fills in as daily snapshots come in.</p>`;
       return;
     }
     state.charts.push(new Chart(el, config));
   }
 
+  const gradientFill = (color) => (ctx) => {
+    const { chart } = ctx, a = chart.chartArea;
+    if (!a) return "transparent";
+    const g = chart.ctx.createLinearGradient(0, a.top, 0, a.bottom);
+    g.addColorStop(0, rgba(color, .38)); g.addColorStop(1, rgba(color, 0));
+    return g;
+  };
   const line = (label, color, points, extra = {}) => ({
-    type: "line", order: 0, label, data: points, borderColor: color, backgroundColor: color, borderWidth: 2,
-    pointRadius: points.length < 40 ? 3 : 0, pointHoverRadius: 5, pointBorderColor: css("--surface-1"),
-    pointBorderWidth: 2, tension: 0.25, spanGaps: true, ...extra,
+    type: "line", order: 0, label, data: points, borderColor: color, backgroundColor: color, borderWidth: 2.5,
+    pointRadius: points.length < 40 ? 3.5 : 0, pointHoverRadius: 6, pointBackgroundColor: color,
+    pointBorderColor: css("--surface-solid"), pointBorderWidth: 2, cubicInterpolationMode: "monotone", spanGaps: true, ...extra,
   });
+  const barStyle = (color) => ({ backgroundColor: color, borderRadius: { topLeft: 5, topRight: 5 }, borderSkipped: "start" });
 
-  // ------------------------------------------------------------------ helpers
   function rolling(arr, n) {
     return arr.map((_, i) => {
       const w = arr.slice(Math.max(0, i - n + 1), i + 1).filter((v) => v !== null && v !== undefined);
@@ -156,208 +236,54 @@
     });
   }
 
-  function avatar(c, size = "") {
-    return c.img_url
-      ? `<img src="${esc(c.img_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'${esc(c.name[0])}'}))">`
-      : `<span class="ph">${esc(c.name[0])}</span>`;
-  }
+  const sprite = (c, cls = "sprite") => c.img_url
+    ? `<img class="${cls}" src="${esc(c.img_url)}" alt="${esc(c.name)}" loading="lazy" referrerpolicy="no-referrer"
+         onerror="this.outerHTML='<span class=&quot;sprite-ph&quot;>${esc(c.name[0])}</span>'">`
+    : `<span class="sprite-ph">${esc(c.name[0])}</span>`;
 
   // ------------------------------------------------------------------ render
   function render() {
     state.charts.forEach((c) => c.destroy());
     state.charts = [];
-    renderTabs();
+    document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
     const view = document.getElementById("view");
     const d = state.data;
     if (!d) return;
-    if (d.error || !d.characters.length) {
-      view.innerHTML = `<div class="notice">${esc(d.error || "Aucun personnage en base.")}
-        Lance <code>python -m tracker update</code> puis recharge la page, ou
-        <button class="btn" data-go-demo>voir la démo</button></div>`;
-      bindDemoButton();
-      return;
-    }
-    if (state.active === COMPARE) return renderCompare(view);
-    renderCharacter(view, d.characters.find((c) => c.name === state.active));
-  }
-
-  function bindDemoButton() {
-    document.querySelectorAll("[data-go-demo]").forEach((b) =>
+    if (state.view === "insights") renderInsights(view);
+    else if (d.error || !d.characters.length) {
+      view.innerHTML = `<div class="notice">${esc(d.error || "No character in the database yet.")}
+        Run <code>python -m tracker update</code> then reload, or <button class="btn primary" data-go-demo>open the demo</button></div>`;
+    } else if (state.view === "compare") renderCompare(view);
+    else renderCharacter(view, d.characters.find((c) => c.name === state.active));
+    view.querySelectorAll("[data-go-demo]").forEach((b) =>
       b.addEventListener("click", () => document.querySelector('[data-source="demo"]').click()));
+    countUp(view);
+    requestAnimationFrame(() => view.querySelectorAll(".xp > i[data-w]").forEach((el) => (el.style.width = el.dataset.w + "%")));
+    view.querySelectorAll(".gauge .fill[data-off]").forEach((el) => requestAnimationFrame(() => (el.style.strokeDashoffset = el.dataset.off)));
   }
 
-  function renderTabs() {
-    const nav = document.getElementById("tabs");
-    const chars = state.data?.characters || [];
-    nav.innerHTML = chars.map((c) => `
-      <button class="tab ${c.name === state.active ? "on" : ""}" data-c="${esc(c.name)}">
-        <span class="ava">${avatar(c)}</span>
-        <span><b><i class="sw" style="background:${colorOf(c._i)}"></i>${esc(c.name)}</b>
-        <small>Lv ${c.latest.level} · ${esc(c.job || "")}</small></span>
-      </button>`).join("") + (chars.length > 1 ? `
-      <button class="tab compare ${state.active === COMPARE ? "on" : ""}" data-c="${COMPARE}">
-        <span class="ava">⇄</span><span><b>Comparer</b><small>${chars.length} personnages</small></span>
-      </button>` : "");
-    nav.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
-      state.active = t.dataset.c;
-      const u = new URL(location.href); u.searchParams.set("c", state.active); history.replaceState(null, "", u);
-      render();
+  function roster(chars) {
+    return `<section class="roster" aria-label="Characters">${chars.map((c, i) => {
+      const L = c.latest, p = L.exp_pct ?? 100;
+      return `<button class="char-card reveal ${c.name === state.active ? "on" : ""}" style="--c:${colorOf(c._i)};--i:${i}" data-c="${esc(c.name)}"
+                aria-pressed="${c.name === state.active}">
+        ${c.label ? `<span class="tag">${esc(c.label)}</span>` : ""}
+        <span class="lv-badge">Lv ${L.level}</span>
+        <div class="stage">${sprite(c)}</div>
+        <div class="char-info"><b>${esc(c.name)}</b><small>${esc(c.job || "?")} · ${esc(c.world_name || "")}</small>
+          <div class="mini-bar"><i style="width:${Math.min(100, p)}%"></i></div></div>
+      </button>`;
+    }).join("")}</section>`;
+  }
+
+  function bindRoster(view) {
+    view.querySelectorAll(".char-card").forEach((t) => t.addEventListener("click", () => {
+      state.active = t.dataset.c; setUrl(); render();
     }));
   }
 
-  // ------------------------------------------------------------------ character view
-  function renderCharacter(view, c) {
-    const L = c.latest, h = c.history, color = colorOf(c._i);
-    const pace = c.pace || {}, next = c.eta.next_level;
-    const lastWeek = [...(c.weekly || [])].reverse().find((w) => w.culvert !== null);
-    const prevWeek = lastWeek ? [...c.weekly].reverse().find((w) => w.week_start < lastWeek.week_start && w.culvert !== null) : null;
-    const pct = L.exp_pct ?? 100;
-    const toNext = next.exp_left;
-
-    view.innerHTML = `
-      <div class="grid g-hero">
-        <section class="card">
-          <div class="hero">
-            <div class="portrait">${avatar(c)}</div>
-            <div style="min-width:0;flex:1">
-              <h2>${esc(c.name)}</h2>
-              <div class="meta">${esc(c.job || "?")} · ${esc(c.world_name || "?")} · GMS ${esc((c.region || "").toUpperCase())}
-                ${c.label ? `<span class="chip">${esc(c.label)}</span>` : ""}</div>
-              <div class="lvl"><span class="big num">Lv ${L.level}</span><span class="pct num">${L.exp_pct === null ? "MAX" : nf2.format(pct) + " %"}</span></div>
-            </div>
-          </div>
-          <div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.min(100, pct)}%"></i></div>
-          <div class="bar-caption"><span>${big(L.exp)} EXP dans le niveau</span><span>reste ${big(toNext)} → Lv ${next.target}</span></div>
-        </section>
-
-        <section class="card">
-          <div class="tiles">
-            ${tile("EXP / jour", big(pace.reference), pace.basis || "pas encore d'historique")}
-            ${tile(`Lv ${next.target} estimé`, next.date ? dshort(next.date) : "—", next.days !== null ? "dans " + days(next.days) : "rythme inconnu")}
-            ${tile("EXP cette semaine", big(L.exp_week), L.rank_week ? `#${int(L.rank_week)} au classement hebdo` : "classement Nexon")}
-            ${tile("Culvert", lastWeek ? int(lastWeek.culvert) : "—", lastWeek ? `sem. du ${dshort(lastWeek.week_start)}` + (prevWeek ? ` · ${deltaPct(lastWeek.culvert, prevWeek.culvert)}` : "") : "à saisir chaque semaine")}
-            ${tile("Rang global", L.rank_overall ? "#" + int(L.rank_overall) : "—", rankDelta(L.rank_overall_change) + " · GMS " + esc((c.region || "").toUpperCase()))}
-            ${tile("Rang monde", L.rank_world ? "#" + int(L.rank_world) : "—", rankDelta(L.rank_world_change) + " · " + esc(c.world_name || ""))}
-            ${tile("Rang classe", L.rank_job ? "#" + int(L.rank_job) : "—", esc(c.job || ""))}
-            ${tile("Légion", L.legion_level ? int(L.legion_level) : "—", L.raid_power ? "raid power " + big(L.raid_power) : "")}
-          </div>
-        </section>
-      </div>
-
-      ${h.length < 2 ? `<div class="notice">Un seul relevé pour l'instant (${date(L.snapshot_date)}). Les courbes se rempliront automatiquement chaque jour ;
-        le rythme est estimé à partir du classement hebdomadaire Nexon. <button class="btn" data-go-demo>Aperçu avec la démo</button></div>` : ""}
-
-      <div class="grid g-2 section">
-        <section class="card">
-          <h2>Progression du niveau</h2>
-          <p class="hint">Niveau + pourcentage d'EXP (294,55 = Lv 294 à 55 %)</p>
-          <div class="chart"><canvas id="ch-level"></canvas></div>
-        </section>
-        <section class="card">
-          <h2>EXP gagnée par jour</h2>
-          <div class="legend"><span style="--c:${color}">EXP / jour</span><span class="line" style="--c:${css("--text-secondary")}">moyenne glissante 7 j</span></div>
-          <div class="chart"><canvas id="ch-gain"></canvas></div>
-        </section>
-      </div>
-
-      <section class="card section">
-        <h2>Classements</h2>
-        <p class="hint">Plus haut = meilleur rang. Échelles séparées : chaque classement a sa propre population.</p>
-        <div class="grid g-3">
-          ${mini("Global GMS " + (c.region || "").toUpperCase(), L.rank_overall, "ch-r1")}
-          ${mini("Monde " + (c.world_name || ""), L.rank_world, "ch-r2")}
-          ${mini("Classe " + (c.job || ""), L.rank_job, "ch-r3")}
-        </div>
-      </section>
-
-      <div class="grid g-2 section">
-        <section class="card">
-          <h2>Culvert & Flag Race</h2>
-          <p class="hint">Saisie hebdomadaire manuelle (formulaire GitHub ou <code>python -m tracker weekly</code>)</p>
-          <div class="chart"><canvas id="ch-culvert"></canvas></div>
-        </section>
-        <section class="card">
-          <h2>Légion — raid power</h2>
-          <p class="hint">Niveau de Légion actuel : <b>${int(L.legion_level)}</b></p>
-          <div class="chart"><canvas id="ch-raid"></canvas></div>
-        </section>
-      </div>
-
-      <div class="grid g-2 section">
-        <section class="card">
-          <h2>Objectifs</h2>
-          <p class="hint">Projection au rythme de référence (${esc(pace.basis || "—")})</p>
-          <div class="tbl-wrap"><table>
-            <thead><tr><th>Objectif</th><th>EXP restante</th><th>Durée</th><th>Date estimée</th></tr></thead>
-            <tbody>${c.eta.milestones.map((m) => `<tr><td>Lv ${m.target}</td><td class="num">${big(m.exp_left)}</td>
-              <td class="num">${m.reached ? "atteint" : days(m.days)}</td><td class="num">${m.date ? date(m.date) : "—"}</td></tr>`).join("")}</tbody>
-          </table></div>
-        </section>
-        <section class="card">
-          <h2>Level-ups observés</h2>
-          <p class="hint">Premier jour où chaque niveau apparaît dans les relevés</p>
-          ${c.level_ups.length > 1 ? `<ul class="timeline">${[...c.level_ups].reverse().map((u, i, arr) => {
-            const prev = arr[i + 1];
-            const span = prev ? Math.round((new Date(u.date) - new Date(prev.date)) / 864e5) : null;
-            return `<li><span><b>Lv ${u.level}</b>${span !== null ? ` <span class="d" style="color:var(--text-muted)">· ${span} j</span>` : ""}</span><span>${date(u.date)}</span></li>`;
-          }).join("")}</ul>` : `<p class="empty">Le premier level-up apparaîtra ici.</p>`}
-        </section>
-      </div>
-
-      <section class="card section">
-        <div class="row-actions"><div><h2>Historique</h2><p class="hint" style="margin:0">${h.length} relevé(s) depuis le ${date(c.first_seen)}</p></div>
-          <button class="btn" id="csv">Télécharger CSV</button></div>
-        <div class="tbl-wrap tbl-scroll"><table>
-          <thead><tr><th>Date</th><th>Niveau</th><th>EXP %</th><th>EXP gagnée</th><th>EXP / jour</th><th>Rang global</th><th>Rang monde</th><th>Rang classe</th><th>Légion</th><th>Succès</th></tr></thead>
-          <tbody>${[...h].reverse().map((r) => `<tr><td>${date(r.d)}</td><td class="num">${r.lvl}</td><td class="num">${r.pct === null ? "—" : nf2.format(r.pct)}</td>
-            <td class="num">${big(r.gained)}</td><td class="num">${big(r.per_day)}</td><td class="num">${int(r.r_overall)}</td>
-            <td class="num">${int(r.r_world)}</td><td class="num">${int(r.r_job)}</td><td class="num">${int(r.legion)}</td><td class="num">${int(r.ach)}</td></tr>`).join("")}</tbody>
-        </table></div>
-      </section>`;
-
-    bindDemoButton();
-    document.getElementById("csv").addEventListener("click", () => downloadCsv(c));
-
-    const pts = (key) => h.map((r) => ({ x: r.d, y: r[key] })).filter((p) => p.y !== null && p.y !== undefined);
-
-    // Level progression
-    mount("ch-level", { type: "line", data: { datasets: [line("Niveau", color, pts("lvl_dec"), { fill: false })] },
-      options: baseOptions({ yFmt: (v) => nf2.format(v), tip: (ctx) => {
-        const r = h.find((x) => x.d === ctx.raw.x);
-        return ` Lv ${r.lvl} · ${r.pct === null ? "MAX" : nf2.format(r.pct) + " %"}`;
-      } }) });
-
-    // Daily EXP + 7-day rolling mean (same unit, one axis)
-    const gains = h.map((r) => r.per_day);
-    const roll = rolling(gains, 7);
-    mount("ch-gain", { type: "bar", data: { datasets: [
-      { type: "bar", order: 1, label: "EXP / jour", data: h.map((r, i) => ({ x: r.d, y: gains[i] })), backgroundColor: color,
-        borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: "start", maxBarThickness: 18, categoryPercentage: .85, barPercentage: .9 },
-      line("Moyenne 7 j", css("--text-secondary"), h.map((r, i) => ({ x: r.d, y: roll[i] })), { pointRadius: 0, borderDash: [] }),
-    ] }, options: (() => { const o = baseOptions({ yFmt: big }); o.scales.x.offset = true; return o; })() });
-
-    // Ranks: small multiples, reversed axis
-    [["r_overall", "ch-r1"], ["r_world", "ch-r2"], ["r_job", "ch-r3"]].forEach(([k, id]) =>
-      mount(id, { type: "line", data: { datasets: [line("Rang", color, pts(k))] },
-        options: (() => { const o = baseOptions({ yReverse: true, yFmt: (v) => "#" + int(Math.round(v)) }); o.scales.y.ticks.maxTicksLimit = 4; return o; })() }));
-
-    // Culvert (bars) — Flag race goes in the tooltip, never on a second axis
-    const wk = (c.weekly || []).filter((w) => w.culvert !== null);
-    mount("ch-culvert", { type: "bar", data: { datasets: [{
-      label: "Culvert", data: wk.map((w) => ({ x: w.week_start, y: w.culvert, flag: w.flag_race })),
-      backgroundColor: color, borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: "start", maxBarThickness: 26 }] },
-      options: (() => {
-        const o = baseOptions({ yFmt: (v) => int(v), tip: (ctx) => [` Culvert : ${int(ctx.parsed.y)}`, ` Flag Race : ${int(ctx.raw.flag)}`] });
-        o.scales.x.time.unit = "week"; o.scales.x.offset = true;
-        o.plugins.tooltip.callbacks.title = (it) => "Semaine du " + date(it[0].raw.x);
-        return o;
-      })() });
-
-    mount("ch-raid", { type: "line", data: { datasets: [line("Raid power", color, pts("raid"))] }, options: baseOptions({ yFmt: big }) });
-  }
-
-  function tile(k, v, d) {
-    return `<div class="tile"><div class="k">${esc(k)}</div><div class="v num">${v}</div><div class="d">${d || "&nbsp;"}</div></div>`;
+  function tile(k, v, d, accent) {
+    return `<div class="tile" ${accent ? `style="--accent:${accent}"` : ""}><div class="k">${esc(k)}</div><div class="v num">${v}</div><div class="d">${d || "&nbsp;"}</div></div>`;
   }
   function mini(title, value, id) {
     return `<div><div class="mini-title"><span>${esc(title)}</span><b class="num">${value ? "#" + int(value) : "—"}</b></div>
@@ -366,16 +292,219 @@
   function deltaPct(a, b) {
     if (!b) return "";
     const p = (a - b) / b * 100;
-    return `<span class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${nf1.format(p)} %</span>`;
+    return `<span class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${nf1.format(p)}%</span>`;
+  }
+
+  // ------------------------------------------------------------------ character view
+  function renderCharacter(view, c) {
+    const chars = state.data.characters, Lt = c.latest, h = c.history, color = colorOf(c._i);
+    const pace = c.pace || {}, next = c.eta.next_level, events = state.data.events || [];
+    const lastWeek = [...(c.weekly || [])].reverse().find((w) => w.culvert !== null);
+    const prevWeek = lastWeek ? [...c.weekly].reverse().find((w) => w.week_start < lastWeek.week_start && w.culvert !== null) : null;
+    const p = Lt.exp_pct ?? 100;
+    const evLegend = events.length ? `<span class="band">event</span>` : "";
+
+    view.innerHTML = `
+      ${roster(chars)}
+      <div class="grid g-hero">
+        <section class="card hero reveal" style="--c:${color};--i:1">
+          <div class="hero-stage">${sprite(c)}</div>
+          <div class="hero-body">
+            <div class="eyebrow">${esc(c.label || "Character")}</div>
+            <h2>${esc(c.name)}</h2>
+            <div class="chips"><span class="chip">${esc(c.job || "?")}</span><span class="chip">${esc(c.world_name || "?")}</span><span class="chip">GMS ${esc((c.region || "").toUpperCase())}</span></div>
+            <div class="lvl"><span class="big num">${counter(Lt.level, "lvl")}</span>
+              <span class="pct num">${Lt.exp_pct === null ? "MAX" : counter(p, "pct2")}</span></div>
+            <div class="xp" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><i data-w="${Math.min(100, p)}"></i></div>
+            <div class="xp-caption"><span>${big(Lt.exp)} EXP in level</span><span>${big(next.exp_left)} to Lv ${next.target}</span></div>
+          </div>
+        </section>
+
+        <section class="card reveal" style="--i:2">
+          <div class="tiles">
+            ${tile("EXP / day", counter(pace.reference, "big"), esc(pace.basis || "no history yet"))}
+            ${tile(`Lv ${next.target} ETA`, next.date ? dshort(next.date) : "—", next.days !== null ? "in " + days(next.days) : "pace unknown")}
+            ${tile("EXP this week", counter(Lt.exp_week, "big"), Lt.rank_week ? `#${int(Lt.rank_week)} weekly ranking` : "Nexon ranking")}
+            ${tile("Culvert", lastWeek ? counter(lastWeek.culvert) : "—", lastWeek ? `week of ${dshort(lastWeek.week_start)}` + (prevWeek ? ` · ${deltaPct(lastWeek.culvert, prevWeek.culvert)}` : "") : "enter it weekly", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+            ${tile("Overall rank", Lt.rank_overall ? "#" + counter(Lt.rank_overall) : "—", rankDelta(Lt.rank_overall_change) + " · GMS " + esc((c.region || "").toUpperCase()), "linear-gradient(90deg,#22d3ee,#4ade80)")}
+            ${tile("World rank", Lt.rank_world ? "#" + counter(Lt.rank_world) : "—", rankDelta(Lt.rank_world_change) + " · " + esc(c.world_name || ""), "linear-gradient(90deg,#22d3ee,#4ade80)")}
+            ${tile("Class rank", Lt.rank_job ? "#" + counter(Lt.rank_job) : "—", esc(c.job || ""), "linear-gradient(90deg,#22d3ee,#4ade80)")}
+            ${tile("Legion", Lt.legion_level ? counter(Lt.legion_level) : "—", Lt.raid_power ? "raid power " + big(Lt.raid_power) : "", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+          </div>
+        </section>
+      </div>
+
+      ${h.length < 2 ? `<div class="notice">Only one snapshot so far (${date(Lt.snapshot_date)}). Charts fill in automatically every day;
+        until then the pace is estimated from Nexon's weekly ranking. <button class="btn primary" data-go-demo>Preview with the demo</button></div>` : ""}
+
+      <div class="grid g-2 section">
+        <section class="card reveal" style="--i:3">
+          <h2>Level progression</h2>
+          <p class="hint">Level + EXP % (294.55 = Lv 294 at 55%)</p>
+          ${evLegend ? `<div class="legend">${evLegend}</div>` : ""}
+          <div class="chart"><canvas id="ch-level"></canvas></div>
+        </section>
+        <section class="card reveal" style="--i:4">
+          <h2>EXP gained per day</h2>
+          <div class="legend"><span style="--c:${color}">EXP / day</span><span class="line" style="--c:${css("--maple-2")}">7-day average</span>${evLegend}</div>
+          <div class="chart"><canvas id="ch-gain"></canvas></div>
+        </section>
+      </div>
+
+      ${benchmarkCard(c, color)}
+
+      <section class="card section reveal" style="--i:6">
+        <h2>Rankings</h2>
+        <p class="hint">Higher is better. Separate scales: each leaderboard has its own population.</p>
+        <div class="grid g-3">
+          ${mini("Overall GMS " + (c.region || "").toUpperCase(), Lt.rank_overall, "ch-r1")}
+          ${mini("World " + (c.world_name || ""), Lt.rank_world, "ch-r2")}
+          ${mini("Class " + (c.job || ""), Lt.rank_job, "ch-r3")}
+        </div>
+      </section>
+
+      <div class="grid g-2 section">
+        <section class="card reveal" style="--i:7">
+          <h2>Culvert & Flag Race</h2>
+          <p class="hint">Weekly, entered by hand (GitHub form or <code>python -m tracker weekly</code>) · Flag Race in the tooltip</p>
+          <div class="chart"><canvas id="ch-culvert"></canvas></div>
+        </section>
+        <section class="card reveal" style="--i:8">
+          <h2>Legion raid power</h2>
+          <p class="hint">Current Legion level: <b>${int(Lt.legion_level)}</b></p>
+          <div class="chart"><canvas id="ch-raid"></canvas></div>
+        </section>
+      </div>
+
+      <div class="grid g-2 section">
+        <section class="card reveal" style="--i:9">
+          <h2>Goals</h2>
+          <p class="hint">Projected at the reference pace (${esc(pace.basis || "—")})</p>
+          <div class="tbl-wrap"><table>
+            <thead><tr><th>Goal</th><th>EXP left</th><th>Time</th><th>Estimated date</th></tr></thead>
+            <tbody>${c.eta.milestones.map((m) => `<tr><td><b>Lv ${m.target}</b></td><td class="num">${big(m.exp_left)}</td>
+              <td class="num">${m.reached ? "reached" : days(m.days)}</td><td class="num">${m.date ? date(m.date) : "—"}</td></tr>`).join("")}</tbody>
+          </table></div>
+        </section>
+        <section class="card reveal" style="--i:10">
+          <h2>Level-ups</h2>
+          <p class="hint">First day each level appears in the snapshots</p>
+          ${c.level_ups.length > 1 ? `<ul class="timeline">${[...c.level_ups].reverse().map((u, i, arr) => {
+            const prev = arr[i + 1];
+            const span = prev ? Math.round((new Date(u.date) - new Date(prev.date)) / 864e5) : null;
+            return `<li><span><span class="lv">Lv ${u.level}</span>${span !== null ? `<span class="gap">${span} days</span>` : ""}</span><span>${date(u.date)}</span></li>`;
+          }).join("")}</ul>` : `<p class="empty">The first level-up will show up here.</p>`}
+        </section>
+      </div>
+
+      <section class="card section reveal" style="--i:11">
+        <div class="row-actions"><div><h2>History</h2><p class="hint" style="margin:0">${h.length} snapshot(s) since ${date(c.first_seen)}</p></div>
+          <button class="btn" id="csv">Download CSV</button></div>
+        <div class="tbl-wrap tbl-scroll"><table>
+          <thead><tr><th>Date</th><th>Level</th><th>EXP %</th><th>EXP gained</th><th>EXP / day</th><th>Overall</th><th>World</th><th>Class</th><th>Legion</th><th>Achiev.</th></tr></thead>
+          <tbody>${[...h].reverse().map((r) => `<tr><td>${date(r.d)}</td><td class="num">${r.lvl}</td><td class="num">${r.pct === null ? "—" : nf2.format(r.pct)}</td>
+            <td class="num">${big(r.gained)}</td><td class="num">${big(r.per_day)}</td><td class="num">${int(r.r_overall)}</td>
+            <td class="num">${int(r.r_world)}</td><td class="num">${int(r.r_job)}</td><td class="num">${int(r.legion)}</td><td class="num">${int(r.ach)}</td></tr>`).join("")}</tbody>
+        </table></div>
+      </section>`;
+
+    bindRoster(view);
+    document.getElementById("csv").addEventListener("click", () => downloadCsv(c));
+    const pts = (key) => h.map((r) => ({ x: r.d, y: r[key] })).filter((q) => q.y !== null && q.y !== undefined);
+
+    mount("ch-level", { type: "line", data: { datasets: [line("Level", color, pts("lvl_dec"), { fill: "start", backgroundColor: gradientFill(color) })] },
+      options: baseOptions({ events, yFmt: (v) => nf2.format(v), tip: (ctx) => {
+        const r = h.find((x) => x.d === ctx.raw.x);
+        return ` Lv ${r.lvl} · ${r.pct === null ? "MAX" : nf2.format(r.pct) + "%"}`;
+      } }) });
+
+    const gains = h.map((r) => r.per_day), roll = rolling(gains, 7);
+    mount("ch-gain", { type: "bar", data: { datasets: [
+      { type: "bar", order: 1, label: "EXP / day", data: h.map((r, i) => ({ x: r.d, y: gains[i] })), ...barStyle(rgba(color, .85)),
+        maxBarThickness: 18, categoryPercentage: .85, barPercentage: .9 },
+      line("7-day average", css("--maple-2"), h.map((r, i) => ({ x: r.d, y: roll[i] })), { pointRadius: 0 }),
+    ] }, options: (() => { const o = baseOptions({ yFmt: big, events }); o.scales.x.offset = true; return o; })() });
+
+    [["r_overall", "ch-r1"], ["r_world", "ch-r2"], ["r_job", "ch-r3"]].forEach(([k, id]) =>
+      mount(id, { type: "line", data: { datasets: [line("Rank", color, pts(k), { fill: "end", backgroundColor: gradientFill(color) })] },
+        options: (() => { const o = baseOptions({ yReverse: true, yFmt: (v) => "#" + int(v) }); o.scales.y.ticks.maxTicksLimit = 4; return o; })() }));
+
+    const wk = (c.weekly || []).filter((w) => w.culvert !== null);
+    mount("ch-culvert", { type: "bar", data: { datasets: [{
+      label: "Culvert", data: wk.map((w) => ({ x: w.week_start, y: w.culvert, flag: w.flag_race })),
+      ...barStyle(color), maxBarThickness: 28 }] },
+      options: (() => {
+        const o = baseOptions({ yFmt: int, tip: (ctx) => [` Culvert: ${int(ctx.parsed.y)}`, ` Flag Race: ${int(ctx.raw.flag)}`] });
+        o.scales.x.time.unit = "week"; o.scales.x.offset = true;
+        o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x);
+        return o;
+      })() });
+
+    mount("ch-raid", { type: "line", data: { datasets: [line("Raid power", color, pts("raid"), { fill: "start", backgroundColor: gradientFill(color) })] },
+      options: baseOptions({ yFmt: big }) });
+
+    mountBenchmark(c, color);
+  }
+
+  // ------------------------------------------------------------------ project 1: class benchmark
+  function benchmarkCard(c, color) {
+    const b = c.benchmark;
+    const head = `<div class="eyebrow">Class benchmark</div><h2>You vs the ~100 ${esc(c.job)}s ranked around you</h2>`;
+    if (!b || b.status !== "ok") {
+      return `<section class="card section reveal" style="--i:5">${head}
+        <p class="hint" style="margin-top:8px">Collecting class peers${b && b.since ? ` since ${date(b.since)}` : ""}: the first comparison appears after two daily captures.</p></section>`;
+    }
+    const circ = 2 * Math.PI * 80, off = circ * (1 - b.percentile / 100);
+    return `<section class="card section reveal" style="--i:5">
+      <div class="card-head"><div>${head}<p class="hint">EXP gained per day from ${date(b.start)} to ${date(b.end)} (${b.days} day${b.days > 1 ? "s" : ""}), ${b.n} peers</p></div></div>
+      <div class="bench">
+        <div class="gauge">
+          <svg viewBox="0 0 190 190"><circle class="track" cx="95" cy="95" r="80" fill="none" stroke-width="16"/>
+            <circle class="fill" cx="95" cy="95" r="80" fill="none" stroke-width="16" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" data-off="${off}"/></svg>
+          <div class="center"><div><b class="num">${counter(b.percentile, "ord")}</b><small>percentile<br>faster than ${pct(b.percentile, 0)}</small></div></div>
+        </div>
+        <div>
+          <div class="bench-tiles">
+            ${tile("You", big(b.yours), "EXP / day")}
+            ${tile("Peers median", big(b.median), "EXP / day", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+            ${tile("Top 10% from", big(b.p90), "EXP / day", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+            ${tile("Active peers", pct(b.active_share, 0), "gained EXP", "linear-gradient(90deg,#22d3ee,#4ade80)")}
+          </div>
+          <div class="chart" style="height:190px"><canvas id="ch-bench"></canvas></div>
+        </div>
+      </div>
+    </section>`;
+  }
+
+  function mountBenchmark(c, color) {
+    const b = c.benchmark;
+    if (!b || b.status !== "ok") return;
+    const vals = b.values, top = Math.max(b.yours, vals[Math.floor(vals.length * .95)] || 0) * 1.05 || 1;
+    const bins = 14, w = top / bins;
+    const counts = Array(bins).fill(0);
+    vals.forEach((v) => { counts[Math.min(bins - 1, Math.max(0, Math.floor(v / w)))]++; });
+    const mine = Math.min(bins - 1, Math.max(0, Math.floor(b.yours / w)));
+    const labels = counts.map((_, i) => `${big(i * w)} – ${big((i + 1) * w)}`);
+    mount("ch-bench", { type: "bar", data: { labels, datasets: [{
+      label: "Peers", data: counts,
+      backgroundColor: counts.map((_, i) => (i === mine ? color : rgba(css("--violet") || "#8b6cff", .45))),
+      borderRadius: 5, borderSkipped: "start", categoryPercentage: .92, barPercentage: .95 }] },
+      options: (() => {
+        const o = baseOptions({ time: false, yFmt: int, tip: (ctx) => ` ${ctx.parsed.y} peer(s)${ctx.dataIndex === mine ? " — you are here" : ""}` });
+        o.scales.x.ticks.callback = (v, i) => (i % 3 === 0 ? big(i * w) : "");
+        o.scales.x.ticks.autoSkip = false;
+        o.plugins.tooltip.callbacks.title = (it) => it[0].label + " EXP/day";
+        o.plugins.marker = { x: mine, label: "you" };
+        return o;
+      })() });
   }
 
   function downloadCsv(c) {
     const cols = ["d", "lvl", "pct", "lvl_dec", "total", "gained", "per_day", "r_overall", "r_world", "r_job", "legion", "raid", "ach", "fame", "exp_week"];
-    const head = ["date", "niveau", "exp_pct", "niveau_decimal", "exp_totale", "exp_gagnee", "exp_par_jour", "rang_global", "rang_monde", "rang_classe", "legion", "raid_power", "succes", "renommee", "exp_semaine"];
-    const rows = [head.join(";"), ...c.history.map((r) => cols.map((k) => r[k] ?? "").join(";"))];
+    const head = ["date", "level", "exp_pct", "decimal_level", "total_exp", "exp_gained", "exp_per_day", "overall_rank", "world_rank", "class_rank", "legion", "raid_power", "achievement", "fame", "exp_week"];
+    const rows = [head.join(","), ...c.history.map((r) => cols.map((k) => r[k] ?? "").join(","))];
     const a = Object.assign(document.createElement("a"), {
-      href: URL.createObjectURL(new Blob(["﻿" + rows.join("\n")], { type: "text/csv" })),
-      download: `${c.name}_historique.csv`,
+      href: URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" })), download: `${c.name}_history.csv`,
     });
     a.click();
     URL.revokeObjectURL(a.href);
@@ -383,42 +512,43 @@
 
   // ------------------------------------------------------------------ compare view
   function renderCompare(view) {
-    const chars = state.data.characters;
+    const chars = state.data.characters, events = state.data.events || [];
     view.innerHTML = `
-      <section class="card">
-        <h2>Progression comparée</h2>
-        <div class="legend">${chars.map((c) => `<span class="line" style="--c:${colorOf(c._i)}">${esc(c.name)}</span>`).join("")}</div>
-        <div class="chart" style="height:320px"><canvas id="cmp-level"></canvas></div>
+      <section class="card reveal">
+        <div class="eyebrow">Compare</div><h2>Level progression</h2>
+        <div class="legend" style="margin-top:8px">${chars.map((c) => `<span class="line" style="--c:${colorOf(c._i)}">${esc(c.name)}</span>`).join("")}</div>
+        <div class="chart" style="height:340px"><canvas id="cmp-level"></canvas></div>
       </section>
       <div class="grid g-2 section">
-        <section class="card">
-          <h2>EXP gagnée — 30 derniers jours</h2>
-          <p class="hint">Somme de l'EXP gagnée sur la période</p>
+        <section class="card reveal" style="--i:1">
+          <h2>EXP gained — last 30 days</h2>
+          <p class="hint">Total EXP over the period</p>
           <div class="chart"><canvas id="cmp-gain"></canvas></div>
         </section>
-        <section class="card">
-          <h2>Culvert par semaine</h2>
+        <section class="card reveal" style="--i:2">
+          <h2>Culvert per week</h2>
           <div class="legend">${chars.map((c) => `<span style="--c:${colorOf(c._i)}">${esc(c.name)}</span>`).join("")}</div>
           <div class="chart"><canvas id="cmp-culvert"></canvas></div>
         </section>
       </div>
-      <section class="card section">
-        <h2>Tableau récapitulatif</h2>
+      <section class="card section reveal" style="--i:3">
+        <h2>Summary</h2>
         <div class="tbl-wrap"><table>
-          <thead><tr><th>Personnage</th><th>Classe</th><th>Monde</th><th>Niveau</th><th>EXP %</th><th>EXP / jour</th><th>Prochain niveau</th><th>Rang global</th><th>Rang classe</th><th>Culvert</th></tr></thead>
+          <thead><tr><th>Character</th><th>Class</th><th>World</th><th>Level</th><th>EXP %</th><th>EXP / day</th><th>Next level</th><th>Overall</th><th>Class</th><th>Class pctl.</th><th>Culvert</th></tr></thead>
           <tbody>${chars.map((c) => {
-            const L = c.latest, w = [...(c.weekly || [])].reverse().find((x) => x.culvert !== null);
-            return `<tr><td><i class="sw" style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:${colorOf(c._i)}"></i>${esc(c.name)}</td>
-              <td>${esc(c.job)}</td><td>${esc(c.world_name)}</td><td class="num">${L.level}</td><td class="num">${L.exp_pct === null ? "MAX" : nf2.format(L.exp_pct)}</td>
+            const Lt = c.latest, w = [...(c.weekly || [])].reverse().find((x) => x.culvert !== null), b = c.benchmark;
+            return `<tr><td><i class="sw" style="background:${colorOf(c._i)}"></i><b>${esc(c.name)}</b></td>
+              <td>${esc(c.job)}</td><td>${esc(c.world_name)}</td><td class="num">${Lt.level}</td><td class="num">${Lt.exp_pct === null ? "MAX" : nf2.format(Lt.exp_pct)}</td>
               <td class="num">${big(c.pace.reference)}</td><td class="num">${c.eta.next_level.date ? date(c.eta.next_level.date) : "—"}</td>
-              <td class="num">${int(L.rank_overall)}</td><td class="num">${int(L.rank_job)}</td><td class="num">${w ? int(w.culvert) : "—"}</td></tr>`;
+              <td class="num">${int(Lt.rank_overall)}</td><td class="num">${int(Lt.rank_job)}</td>
+              <td class="num">${b && b.status === "ok" ? ordinal(Math.round(b.percentile)) : "—"}</td><td class="num">${w ? int(w.culvert) : "—"}</td></tr>`;
           }).join("")}</tbody>
         </table></div>
       </section>`;
 
     mount("cmp-level", { type: "line", data: { datasets: chars.map((c) =>
       line(c.name, colorOf(c._i), c.history.map((r) => ({ x: r.d, y: r.lvl_dec })))) },
-      options: baseOptions({ yFmt: (v) => nf1.format(v) }) });
+      options: baseOptions({ yFmt: (v) => nf1.format(v), events }) });
 
     const gained30 = chars.map((c) => {
       const end = c.history.at(-1), cutoff = new Date(new Date(end.d) - 30 * 864e5).toISOString().slice(0, 10);
@@ -426,12 +556,10 @@
       return end.total - start.total;
     });
     mount("cmp-gain", { type: "bar", data: { labels: chars.map((c) => c.name), datasets: [{
-      label: "EXP 30 j", data: gained30, backgroundColor: chars.map((c) => colorOf(c._i)),
-      borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: "start", maxBarThickness: 56 }] },
+      label: "EXP 30 d", data: gained30, backgroundColor: chars.map((c) => colorOf(c._i)),
+      borderRadius: { topLeft: 6, topRight: 6 }, borderSkipped: "start", maxBarThickness: 60 }] },
       options: (() => {
-        const o = baseOptions({ yFmt: big });
-        o.scales.x = { type: "category", grid: { display: false }, ticks: { color: css("--text-secondary") } };
-        o.plugins.tooltip.callbacks.title = (it) => it[0].label;
+        const o = baseOptions({ yFmt: big, time: false });
         o.plugins.tooltip.callbacks.label = (ctx) => ` ${big(ctx.parsed.y)} EXP`;
         return o;
       })() });
@@ -439,15 +567,119 @@
     mount("cmp-culvert", { type: "line", data: { datasets: chars.map((c) =>
       line(c.name, colorOf(c._i), (c.weekly || []).filter((w) => w.culvert !== null).map((w) => ({ x: w.week_start, y: w.culvert })))) },
       options: (() => { const o = baseOptions({ yFmt: int }); o.scales.x.time.unit = "week";
-        o.plugins.tooltip.callbacks.title = (it) => "Semaine du " + date(it[0].raw.x); return o; })() });
+        o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x); return o; })() });
   }
 
-  // Footer link → the repository this site is served from (user.github.io/repo)
+  // ------------------------------------------------------------------ project 3: GMS insights
+  function renderInsights(view) {
+    const ins = state.insights;
+    const regionKey = (state.data?.characters?.[0]?.region) || Object.keys(ins?.regions || {})[0];
+    const R = ins && ins.regions && (ins.regions[regionKey] || Object.values(ins.regions)[0]);
+    if (!R) {
+      view.innerHTML = `<div class="notice">No demographics snapshot yet. Run <code>python -m tracker demographics</code>
+        (or the <b>Weekly GMS insights</b> workflow) — it takes about 25 minutes.</div>`;
+      return;
+    }
+    const T = state.threshold, key = `ge_${T}`;
+    const jobs = [...R.jobs].sort((a, b) => b[key] - a[key] || b.total - a.total);
+    const tracked = new Set(R.tracked_jobs || []);
+    const sumJobs = jobs.reduce((s, j) => s + (j[key] || 0), 0);
+    const ranked = R.worlds.reduce((s, w) => s + (w.total || 0), 0) || jobs.reduce((s, j) => s + j.total, 0);
+    const lead = jobs[0];
+    const chars = (state.source === "real" ? state.data?.characters : []) || [];
+    const ths = [260, 270, 280, 290, 300];
+
+    view.innerHTML = `
+      <section class="card reveal">
+        <div class="card-head">
+          <div><div class="eyebrow">GMS ${esc((regionKey || "").toUpperCase())} · snapshot of ${date(R.date)}</div>
+            <h2 style="font-size:24px">Who plays what at endgame?</h2>
+            <p class="hint">Characters per class reaching a level, from the official class leaderboards (counted by interpolation search, ~2,200 requests a week).</p></div>
+          <div class="seg" role="group" aria-label="Level threshold">${ths.map((t) =>
+            `<button data-th="${t}" class="${t === T ? "on" : ""}">${t === 300 ? "300" : t + "+"}</button>`).join("")}</div>
+        </div>
+      </section>
+
+      <div class="kpis section">
+        <section class="card kpi reveal" style="--i:1"><div class="eyebrow">Ranked characters</div><div class="v num">${counter(ranked)}</div><div class="d">all levels, all worlds</div></section>
+        <section class="card kpi reveal" style="--i:2"><div class="eyebrow">Level ${T === 300 ? "300" : T + "+"}</div><div class="v num">${counter(sumJobs)}</div><div class="d">${pct(sumJobs / ranked * 100, 2)} of ranked characters</div></section>
+        <section class="card kpi reveal" style="--i:3"><div class="eyebrow">Most played at ${T}+</div><div class="v" style="font-size:26px">${esc(lead.key)}</div><div class="d">${int(lead[key])} characters · ${pct(lead[key] / sumJobs * 100)}</div></section>
+        <section class="card kpi reveal" style="--i:4"><div class="eyebrow">Classes tracked</div><div class="v num">${tracked.size}</div><div class="d">${[...tracked].map(esc).join(" · ") || "—"}</div></section>
+      </div>
+
+      <div class="grid g-21 section">
+        <section class="card reveal" style="--i:5">
+          <h2>Characters per class · Lv ${T === 300 ? "300" : T + "+"}</h2>
+          <div class="legend" style="margin-top:8px"><span style="--c:${css("--maple-1")}">your classes</span><span style="--c:${rgba("#8b6cff", .55)}">other classes</span></div>
+          <div class="chart tall" style="height:${Math.max(420, jobs.length * 19)}px"><canvas id="ins-jobs"></canvas></div>
+        </section>
+        <div class="grid" style="align-content:start">
+          <section class="card reveal" style="--i:6">
+            <h2>Worlds</h2>
+            <p class="hint">Share of each world's characters reaching each level</p>
+            <div class="tbl-wrap"><table>
+              <thead><tr><th>World</th><th>Ranked</th>${ths.map((t) => `<th>${t === 300 ? "300" : t + "+"}</th>`).join("")}</tr></thead>
+              <tbody>${R.worlds.map((w) => `<tr><td><b>${esc(w.key)}</b></td><td class="num">${int(w.total)}</td>${ths.map((t) =>
+                `<td class="num" title="${pct(w["ge_" + t] / w.total * 100, 3)}">${int(w["ge_" + t])}</td>`).join("")}</tr>`).join("")}</tbody>
+            </table></div>
+          </section>
+          <section class="card reveal" style="--i:7">
+            <h2>Your characters in their class</h2>
+            <p class="hint">Position among the class's Lv 260+ population</p>
+            ${chars.length ? `<div class="tbl-wrap"><table>
+              <thead><tr><th>Character</th><th>Class rank</th><th>Top</th><th>Class pop.</th></tr></thead>
+              <tbody>${chars.map((c) => {
+                const j = R.jobs.find((x) => x.key === c.job), pop = jobs.findIndex((x) => x.key === c.job) + 1;
+                const top = j && j.ge_260 && c.latest.level >= 260 ? c.latest.rank_job / j.ge_260 * 100 : null;
+                return `<tr><td><i class="sw" style="background:${colorOf(c._i)}"></i>${esc(c.name)}</td><td class="num">#${int(c.latest.rank_job)}</td>
+                  <td class="num">${top !== null ? pct(top) : "—"}</td><td class="num">${pop ? ordinal(pop) + " / " + jobs.length : "—"}</td></tr>`;
+              }).join("")}</tbody></table></div>` : `<p class="empty">Switch to Live data to see your characters here.</p>`}
+          </section>
+          <section class="card reveal" style="--i:8">
+            <h2>Trend · Lv ${T === 300 ? "300" : T + "+"}</h2>
+            <p class="hint">Weekly snapshots (all classes)</p>
+            <div class="chart" style="height:200px"><canvas id="ins-trend"></canvas></div>
+          </section>
+        </div>
+      </div>`;
+
+    view.querySelectorAll("[data-th]").forEach((b) => b.addEventListener("click", () => {
+      state.threshold = Number(b.dataset.th);
+      const u = new URL(location.href); u.searchParams.set("lv", state.threshold); history.replaceState(null, "", u);
+      render();
+    }));
+
+    const maple = css("--maple-1");
+    mount("ins-jobs", { type: "bar", data: { labels: jobs.map((j) => j.key), datasets: [{
+      label: `Lv ${T}+`, data: jobs.map((j) => j[key]),
+      backgroundColor: jobs.map((j) => (tracked.has(j.key) ? maple : rgba("#8b6cff", .55))),
+      borderRadius: { topRight: 5, bottomRight: 5 }, borderSkipped: "start", barPercentage: .82, categoryPercentage: .9 }] },
+      options: (() => {
+        const o = baseOptions({ time: false, yFmt: int });
+        o.indexAxis = "y";
+        o.interaction = { mode: "nearest", axis: "y", intersect: false };
+        o.scales = {
+          x: { grid: { color: css("--grid") }, border: { display: false }, ticks: { color: css("--text-secondary"), callback: (v) => int(v) } },
+          y: { grid: { display: false }, ticks: { color: css("--text-secondary"), autoSkip: false, font: { size: 11.5 } } },
+        };
+        o.plugins.tooltip.callbacks.title = (it) => it[0].label;
+        o.plugins.tooltip.callbacks.label = (ctx) => {
+          const j = jobs[ctx.dataIndex];
+          return [` ${int(j[key])} characters at Lv ${T}+`, ` ${pct(j[key] / sumJobs * 100)} of the Lv ${T}+ population`, ` ${int(j.total)} ranked in total`];
+        };
+        return o;
+      })() });
+
+    mount("ins-trend", { type: "line", data: { datasets: [line(`Lv ${T}+`, css("--maple-2"),
+      (R.history || []).map((r) => ({ x: r.d, y: r[key] })), { fill: "start", backgroundColor: gradientFill(css("--maple-2") || "#ff4d8d") })] },
+      options: (() => { const o = baseOptions({ yFmt: int }); o.scales.x.time.unit = "week"; return o; })() });
+  }
+
+  // ------------------------------------------------------------------ boot
   if (location.hostname.endsWith(".github.io")) {
     const user = location.hostname.split(".")[0], repo = location.pathname.split("/").filter(Boolean)[0] || "";
     document.getElementById("repo-link").href = `https://github.com/${user}/${repo}`;
   }
-
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render());
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => render());
   load();
 })();

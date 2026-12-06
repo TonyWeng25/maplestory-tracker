@@ -3,6 +3,8 @@
 Writes to a SEPARATE database (data/demo.db) — never mixed with real snapshots.
 Saffronyx's last demo day matches the real snapshot of 2026-12-04; earlier days are simulated.
 Two fictional characters (DemoBishop, DemoHero) show the multi-character views.
+Also simulated: fictional events (with an EXP boost baked into the gains) and ~100 class peers
+per character over the last 30 days, so the benchmark and event-impact views have something to show.
 """
 
 from __future__ import annotations
@@ -15,6 +17,20 @@ import numpy as np
 from . import db, levels
 
 DEMO_DB = db.ROOT / "data" / "demo.db"
+
+# Fictional events: their EXP multiplier is applied to the simulated gains
+DEMO_EVENTS = [
+    {"name": "Demo · Burning week", "start": "2026-08-27", "end": "2026-09-09", "type": "burning", "boost": 1.35},
+    {"name": "Demo · 2x EXP coupons", "start": "2026-10-08", "end": "2026-10-21", "type": "exp_boost", "boost": 1.6},
+    {"name": "Demo · Patch v.272", "start": "2026-11-18", "end": "2026-11-18", "type": "patch", "boost": 1.0},
+]
+
+
+def _boost(d: date) -> float:
+    for e in DEMO_EVENTS:
+        if date.fromisoformat(e["start"]) <= d <= date.fromisoformat(e["end"]):
+            return e["boost"]
+    return 1.0
 
 PROFILES = [
     # name, region, world, job, end level, end exp, mean EXP/day, end ranks (overall, world, job), legion, raid
@@ -37,7 +53,7 @@ def generate(days: int = 120, end: date = date(2026, 12, 4), seed: int = 7, path
             if rng.random() < 0.12:
                 gains.append(0)
                 continue
-            mult = 1.6 if d.weekday() >= 5 else 1.0
+            mult = (1.6 if d.weekday() >= 5 else 1.0) * _boost(d)
             gains.append(int(mean * mult * rng.lognormal(0, 0.45)))
         end_total = levels.total_exp(lvl, exp)
         after = np.concatenate([np.cumsum(gains[::-1])[::-1][1:], [0]])  # EXP earned after day i
@@ -76,6 +92,30 @@ def generate(days: int = 120, end: date = date(2026, 12, 4), seed: int = 7, path
                              culvert=int(base * (1 - 0.012 * w) * rng.uniform(.95, 1.05)),
                              flag_race=int(rng.choice([800, 900, 1000, 1000, 1000])),
                              note=None, now=datetime.now(timezone.utc).isoformat())
+    _demo_peers(conn, rng, end)
     conn.commit()
     conn.close()
     return path
+
+
+def _demo_peers(conn, rng, end: date, days: int = 30, n: int = 100):
+    """~100 simulated class-leaderboard neighbours per demo character (benchmark view)."""
+    for name, region, wid, job, lvl, exp, mean, ranks, *_ in PROFILES:
+        start_total = levels.total_exp(lvl, exp)
+        for k in range(n):
+            if k == n // 2:
+                continue                                  # the character itself is captured below
+            pace = mean * rng.lognormal(0, .8) * (0 if rng.random() < .15 else 1)   # 15 % inactive
+            total = start_total * rng.uniform(.97, 1.03)
+            for i in range(days, -1, -1):
+                d = end - timedelta(days=i)
+                total += pace * _boost(d) * rng.lognormal(0, .5) * (rng.random() > .2)
+                l, e = levels.level_from_total(int(total))
+                conn.execute("INSERT OR REPLACE INTO class_peers VALUES (?,?,?,?,?,?,?,?,?)",
+                             (d.isoformat(), region, job, f"Peer{job[:3]}{k:03d}", ranks[2] - n // 2 + k,
+                              l, e, int(total), wid))
+        for r in conn.execute("SELECT snapshot_date, level, exp, total_exp, rank_job FROM snapshots "
+                              "WHERE character=? AND snapshot_date>=?",
+                              (name, (end - timedelta(days=days)).isoformat())).fetchall():
+            conn.execute("INSERT OR REPLACE INTO class_peers VALUES (?,?,?,?,?,?,?,?,?)",
+                         (r[0], region, job, name, r[4], r[1], r[2], r[3], wid))

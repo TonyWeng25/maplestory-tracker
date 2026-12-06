@@ -23,7 +23,7 @@ def build_snapshot(name: str, responses: dict[str, dict | None], now: datetime) 
     """Pure function: raw board rows -> one flat snapshot row (easy to unit-test)."""
     base = responses["overall"]
     if base is None:
-        raise NexonError(f"'{name}' introuvable dans le classement général")
+        raise NexonError(f"'{name}' not found in the overall ranking")
 
     level, exp = int(base["level"]), int(base.get("exp") or 0)
 
@@ -111,7 +111,7 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = N
                             snap["snapshot_date"])
         db.upsert_snapshot(conn, snap)
         results.append(snap)
-        log.info("  ✓ Lv.%s (%.2f %%) · %s · %s · rang #%s",
+        log.info("  ✓ Lv.%s (%.2f %%) · %s · %s · rank #%s",
                  snap["level"], snap["exp_pct"] or 100, snap["job"],
                  world_name(snap["world_id"]), snap["rank_overall"])
 

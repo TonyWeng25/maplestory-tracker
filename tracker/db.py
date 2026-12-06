@@ -66,6 +66,48 @@ CREATE TABLE IF NOT EXISTS weekly_manual (
     PRIMARY KEY (character, week_start)
 );
 
+-- Project 1 — class benchmark: the ~100 characters ranked around each tracked character
+-- in its class leaderboard, captured every day
+CREATE TABLE IF NOT EXISTS class_peers (
+    snapshot_date  TEXT NOT NULL,
+    region         TEXT NOT NULL,
+    job            TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    rank_job       INTEGER,
+    level          INTEGER,
+    exp            INTEGER,
+    total_exp      INTEGER,
+    world_id       INTEGER,
+    PRIMARY KEY (snapshot_date, region, job, name)
+);
+
+-- Project 3 — GMS demographics: how many characters reach each level threshold,
+-- per class (scope='job') and per world (scope='world'), captured weekly
+CREATE TABLE IF NOT EXISTS demographics (
+    snapshot_date  TEXT NOT NULL,
+    region         TEXT NOT NULL,
+    scope          TEXT NOT NULL,          -- 'job' | 'world'
+    key            TEXT NOT NULL,          -- class name or world name
+    total          INTEGER,                -- every ranked character, any level
+    ge_260         INTEGER,
+    ge_270         INTEGER,
+    ge_280         INTEGER,
+    ge_290         INTEGER,
+    ge_300         INTEGER,
+    PRIMARY KEY (snapshot_date, region, scope, key)
+);
+
+-- Daily EXP gain of every peer seen on two consecutive captures (matched by name + class)
+CREATE VIEW IF NOT EXISTS v_peer_gains AS
+SELECT
+    p.snapshot_date, p.region, p.job, p.name, p.level, p.rank_job,
+    p.total_exp - LAG(p.total_exp) OVER w                                    AS exp_gained,
+    julianday(p.snapshot_date) - julianday(LAG(p.snapshot_date) OVER w)      AS days_elapsed,
+    (p.total_exp - LAG(p.total_exp) OVER w)
+        / NULLIF(julianday(p.snapshot_date) - julianday(LAG(p.snapshot_date) OVER w), 0) AS exp_per_day
+FROM class_peers p
+WINDOW w AS (PARTITION BY p.region, p.job, p.name ORDER BY p.snapshot_date);
+
 -- Daily view: EXP gained since the previous snapshot, normalised per day
 CREATE VIEW IF NOT EXISTS v_progress AS
 SELECT

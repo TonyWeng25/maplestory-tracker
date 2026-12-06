@@ -1,5 +1,5 @@
 {
-  "_comment": "Personnages suivis. 'name' = nom exact in-game. 'region' = 'eu' ou 'na'. Le monde et la classe sont détectés automatiquement.",
+  "_comment": "Tracked characters. 'name' = exact in-game name. 'region' = 'eu' or 'na'. World and class are detected automatically. 'label' (optional) is shown on the dashboard.",
   "characters": [
     {
       "name": "Saffronyx",

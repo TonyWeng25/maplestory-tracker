@@ -15,6 +15,8 @@ from .nexon import world_name
 
 ROOT = Path(__file__).resolve().parent.parent
 DASHBOARD_JSON = ROOT / "docs" / "data" / "dashboard.json"
+INSIGHTS_JSON = ROOT / "docs" / "data" / "insights.json"
+EVENTS = ROOT / "config" / "events.json"
 EXPORT_DIR = ROOT / "data" / "export"
 
 
@@ -27,6 +29,7 @@ def load_frames(db_path=db.DEFAULT_DB) -> dict[str, pd.DataFrame]:
         "progress": q("SELECT * FROM v_progress ORDER BY character, snapshot_date"),
         "weekly": q("SELECT * FROM weekly_manual ORDER BY character, week_start"),
         "level_ups": q("SELECT * FROM v_level_ups ORDER BY character, level"),
+        "peers": q("SELECT * FROM class_peers ORDER BY job, name, snapshot_date"),
     }
     conn.close()
     return frames
@@ -50,10 +53,10 @@ def _pace_over(hist: pd.DataFrame, days: int) -> float | None:
 def pace_and_eta(hist: pd.DataFrame) -> tuple[dict, dict]:
     last = hist.iloc[-1]
     p7, p30, pall = _pace_over(hist, 7), _pace_over(hist, 30), _pace_over(hist, 10_000)
-    basis, ref = "30 derniers jours", p30
+    basis, ref = "last 30 days", p30
     if ref is None and pd.notna(last.exp_week) and last.exp_week:
         # Only one snapshot so far: fall back on Nexon's weekly EXP board.
-        ref, basis = float(last.exp_week) / 7, "estimation (classement hebdo Nexon)"
+        ref, basis = float(last.exp_week) / 7, "estimate (Nexon weekly ranking)"
     pace = {"per_day_7d": p7, "per_day_30d": p30, "per_day_all": pall,
             "reference": ref, "basis": basis}
 
@@ -89,11 +92,52 @@ def _clean(v):
     return v
 
 
-def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> dict:
+def load_events(path: Path = EVENTS) -> list[dict]:
+    """In-game events (EXP boosts, Burning, patches) entered by hand in config/events.json."""
+    if not Path(path).exists():
+        return []
+    return [e for e in json.loads(Path(path).read_text(encoding="utf-8")).get("events", [])
+            if e.get("start") and e.get("name")]
+
+
+def benchmark(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, max_days: int = 7) -> dict | None:
+    """Project 1 — where the character's EXP/day sits among its ~100 class-leaderboard neighbours.
+
+    Compares EXP gained per day over the same window (the last <= 7 days with peer captures).
+    """
+    p = peers[(peers.job == char["job"]) & (peers.region == char["region"])]
+    dates = sorted(p.snapshot_date.unique())
+    if len(dates) < 2:
+        return {"status": "collecting", "days": len(dates), "since": dates[0] if dates else None}
+    end = dates[-1]
+    start = next(d for d in dates if (date.fromisoformat(end) - date.fromisoformat(d)).days <= max_days)
+    if start == end:
+        start = dates[-2]
+    span = (date.fromisoformat(end) - date.fromisoformat(start)).days
+    a = p[p.snapshot_date == start].set_index("name").total_exp
+    b = p[p.snapshot_date == end].set_index("name").total_exp
+    both = (b - a).dropna()
+    both = both[both.index.str.lower() != char["name"].lower()] / span
+    mine_a = hist[hist.snapshot_date == start].total_exp
+    mine_b = hist[hist.snapshot_date == end].total_exp
+    if both.empty or mine_a.empty or mine_b.empty:
+        return {"status": "collecting", "days": len(dates), "since": dates[0]}
+    mine = (int(mine_b.iloc[0]) - int(mine_a.iloc[0])) / span
+    q = both.quantile([.25, .5, .75, .9])
+    return {
+        "status": "ok", "start": start, "end": end, "days": span, "n": int(len(both)),
+        "yours": mine, "percentile": round(float((both < mine).mean() * 100 + (both == mine).mean() * 50), 1),
+        "p25": float(q[.25]), "median": float(q[.5]), "p75": float(q[.75]), "p90": float(q[.9]),
+        "active_share": round(float((both > 0).mean() * 100), 1),
+        "values": [int(v) for v in sorted(both.tolist())],
+    }
+
+
+def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False, events=None) -> dict:
     f = load_frames(db_path)
     cfg = {c["name"].lower(): c for c in load_config(config_path)} if Path(config_path).exists() else {}
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "demo": demo, "characters": []}
+           "demo": demo, "events": load_events() if events is None else events, "characters": []}
 
     for _, ch in f["characters"].iterrows():
         hist = f["progress"][f["progress"].character == ch["name"]].reset_index(drop=True)
@@ -125,6 +169,9 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
                        for w in weekly.to_dict("records")],
             "level_ups": [{"level": int(r.level), "date": r.reached_on}
                           for r in f["level_ups"][f["level_ups"].character == ch["name"]].itertuples()],
+            "benchmark": json.loads(json.dumps(
+                benchmark({"name": ch["name"], "job": ch["job"], "region": ch["region"]}, hist, f["peers"]),
+                default=_clean)),
         })
     # Config order first (main character on the left), then anything else alphabetically
     order = {n: i for i, n in enumerate(cfg)}
@@ -132,11 +179,43 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
     return out
 
 
-def write_dashboard(path: Path = DASHBOARD_JSON, **kw) -> Path:
-    data = build_dashboard(**kw)
+def _write_json(path: Path, data: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     return path
+
+
+def write_dashboard(path: Path = DASHBOARD_JSON, **kw) -> Path:
+    return _write_json(path, build_dashboard(**kw))
+
+
+def build_insights(db_path=db.DEFAULT_DB) -> dict:
+    """Project 3 — GMS demographics: latest per-class / per-world counts + weekly history."""
+    conn = db.connect(db_path)
+    demo = pd.read_sql_query("SELECT * FROM demographics ORDER BY snapshot_date", conn)
+    tracked = pd.read_sql_query("SELECT DISTINCT job, region FROM characters", conn)
+    conn.close()
+    out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "regions": {}}
+    cols = ["total", "ge_260", "ge_270", "ge_280", "ge_290", "ge_300"]
+    for region, d in demo.groupby("region"):
+        last = d.snapshot_date.max()
+        cur = d[d.snapshot_date == last]
+        hist = (d[d.scope == "job"].groupby("snapshot_date")[cols].sum().reset_index()
+                .rename(columns={"snapshot_date": "d"}))
+        out["regions"][region] = {
+            "date": last,
+            "jobs": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}}
+                     for r in cur[cur.scope == "job"].itertuples()],
+            "worlds": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}}
+                       for r in cur[cur.scope == "world"].itertuples()],
+            "history": [{k: _clean(v) for k, v in r.items()} for r in hist.to_dict("records")],
+            "tracked_jobs": sorted(tracked[tracked.region == region].job.dropna().unique().tolist()),
+        }
+    return out
+
+
+def write_insights(path: Path = INSIGHTS_JSON, **kw) -> Path:
+    return _write_json(path, build_insights(**kw))
 
 
 # ---------------------------------------------------------------- Excel + CSV
@@ -156,31 +235,31 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
                       "achievement_score", "exp_week"]].copy()
     summary.insert(6, "world", summary.world_id.map(world_name))
     summary = summary.drop(columns="world_id")
-    summary.columns = ["Personnage", "Dernier relevé", "Niveau", "EXP %", "Classe", "Monde",
-                       "Rang global", "Rang monde", "Rang classe", "Niveau Légion",
-                       "Raid power", "Score succès", "EXP semaine (Nexon)"]
+    summary.columns = ["Character", "Last snapshot", "Level", "EXP %", "Class", "World",
+                       "Overall rank", "World rank", "Class rank", "Legion level",
+                       "Raid power", "Achievement score", "EXP this week (Nexon)"]
 
     hist = prog[["character", "snapshot_date", "level", "exp_pct", "level_decimal", "total_exp",
                  "exp_gained", "exp_per_day", "rank_overall", "rank_world", "rank_job",
                  "exp_week", "legion_level", "raid_power", "achievement_score", "fame"]].copy()
-    hist.columns = ["Personnage", "Date", "Niveau", "EXP %", "Niveau décimal", "EXP totale",
-                    "EXP gagnée", "EXP / jour", "Rang global", "Rang monde", "Rang classe",
-                    "EXP semaine (Nexon)", "Niveau Légion", "Raid power", "Score succès", "Renommée"]
+    hist.columns = ["Character", "Date", "Level", "EXP %", "Decimal level", "Total EXP",
+                    "EXP gained", "EXP / day", "Overall rank", "World rank", "Class rank",
+                    "EXP this week (Nexon)", "Legion level", "Raid power", "Achievement score", "Fame"]
 
     weekly = f["weekly"].drop(columns="updated_at").rename(columns={
-        "character": "Personnage", "week_start": "Semaine (lundi)", "culvert": "Culvert",
+        "character": "Character", "week_start": "Week (Monday)", "culvert": "Culvert",
         "flag_race": "Flag Race", "note": "Note"})
-    ups = f["level_ups"].rename(columns={"character": "Personnage", "level": "Niveau",
-                                         "reached_on": "Atteint le"})
-    table = pd.DataFrame({"Niveau": list(levels.exp_to_next()),
-                          "EXP vers niveau suivant": list(levels.exp_to_next().values()),
-                          "EXP cumulée au niveau": [levels.cumulative_at_level()[l]
-                                                    for l in levels.exp_to_next()]})
+    ups = f["level_ups"].rename(columns={"character": "Character", "level": "Level",
+                                         "reached_on": "Reached on"})
+    table = pd.DataFrame({"Level": list(levels.exp_to_next()),
+                          "EXP to next level": list(levels.exp_to_next().values()),
+                          "Cumulative EXP at level": [levels.cumulative_at_level()[l]
+                                                      for l in levels.exp_to_next()]})
 
-    sheets = {"Résumé": summary, "Historique": hist, "Hebdo (Culvert)": weekly,
-              "Level-ups": ups, "Table EXP": table}
-    big_int = {"EXP totale", "EXP gagnée", "EXP / jour", "EXP semaine (Nexon)", "Raid power",
-               "EXP vers niveau suivant", "EXP cumulée au niveau", "Culvert"}
+    sheets = {"Summary": summary, "History": hist, "Weekly (Culvert)": weekly,
+              "Level-ups": ups, "EXP table": table}
+    big_int = {"Total EXP", "EXP gained", "EXP / day", "EXP this week (Nexon)", "Raid power",
+               "EXP to next level", "Cumulative EXP at level", "Culvert"}
 
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
         for title, df in sheets.items():
@@ -189,13 +268,13 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
             ws.freeze_panes = "B2"
             for cell in ws[1]:
                 cell.font = Font(bold=True, color="FFFFFF")
-                cell.fill = PatternFill("solid", fgColor="C2551F")
+                cell.fill = PatternFill("solid", fgColor="FF6B35")
                 cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
             for i, col in enumerate(df.columns, 1):
                 letter = get_column_letter(i)
                 ws.column_dimensions[letter].width = max(12, min(24, len(str(col)) + 4))
                 fmt = "#,##0" if col in big_int else ("0.00" if col == "EXP %" else
-                                                      "0.000" if col == "Niveau décimal" else None)
+                                                      "0.000" if col == "Decimal level" else None)
                 if fmt:
                     for cell in ws[letter][1:]:
                         cell.number_format = fmt
@@ -203,11 +282,11 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
 
         # Native Excel chart: level progression of every character
         if not hist.empty:
-            pivot = hist.pivot_table(index="Date", columns="Personnage", values="Niveau décimal")
-            pivot.reset_index().to_excel(xw, sheet_name="Graphique", index=False)
-            ws = xw.sheets["Graphique"]
+            pivot = hist.pivot_table(index="Date", columns="Character", values="Decimal level")
+            pivot.reset_index().to_excel(xw, sheet_name="Chart", index=False)
+            ws = xw.sheets["Chart"]
             chart = LineChart()
-            chart.title, chart.y_axis.title, chart.x_axis.title = "Progression du niveau", "Niveau", "Date"
+            chart.title, chart.y_axis.title, chart.x_axis.title = "Level progression", "Level", "Date"
             chart.height, chart.width = 10, 24
             n = len(pivot) + 1
             chart.add_data(Reference(ws, min_col=2, max_col=1 + pivot.shape[1], min_row=1, max_row=n),
@@ -215,6 +294,10 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
             chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=n))
             ws.add_chart(chart, "E2")
 
-    for name, df in {"snapshots": prog, "weekly": f["weekly"]}.items():
+    conn = db.connect(db_path)
+    demographics = pd.read_sql_query("SELECT * FROM demographics ORDER BY snapshot_date, scope, key", conn)
+    conn.close()
+    for name, df in {"snapshots": prog, "weekly": f["weekly"], "class_peers": f["peers"],
+                     "demographics": demographics}.items():
         df.to_csv(out_dir / f"{name}.csv", index=False)
     return path

@@ -1,48 +1,63 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Maple Tracker</title>
-  <meta name="description" content="Suivi de progression de personnages MapleStory GMS : niveau, EXP, classements, Légion, Culvert.">
+  <meta name="description" content="MapleStory GMS character progression: level, EXP, rankings, Legion, Culvert, class benchmark and server demographics.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="assets/style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <svg class="leaf" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1.5l2.2 6.3 4.1-2.6-.9 5.6 6.1-1.5-3.4 5 4.4 1.9-6 2.6 1.8 3.8-5.4-.9.4 5.2-3.3-2.9-1.3 6.9h-1.4l-1.3-6.9-3.3 2.9.4-5.2-5.4.9 1.8-3.8-6-2.6 4.4-1.9-3.4-5 6.1 1.5-.9-5.6 4.1 2.6z"/></svg>
-      <div>
-        <h1>Maple Tracker</h1>
-        <p class="sub" id="updated">Chargement…</p>
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32"><path d="M16 1.5l2.2 6.3 4.1-2.6-.9 5.6 6.1-1.5-3.4 5 4.4 1.9-6 2.6 1.8 3.8-5.4-.9.4 5.2-3.3-2.9-1.3 6.9h-1.4l-1.3-6.9-3.3 2.9.4-5.2-5.4.9 1.8-3.8-6-2.6 4.4-1.9-3.4-5 6.1 1.5-.9-5.6 4.1 2.6z"/></svg>
+        </div>
+        <div>
+          <h1>Maple Tracker</h1>
+          <p class="sub" id="updated">Loading…</p>
+        </div>
       </div>
-    </div>
-    <div class="controls">
-      <div class="seg" role="group" aria-label="Source des données">
-        <button data-source="real" class="on">Données réelles</button>
-        <button data-source="demo">Démo</button>
+      <nav class="nav" aria-label="Views">
+        <button data-view="characters" class="on">Characters</button>
+        <button data-view="compare">Compare</button>
+        <button data-view="insights">GMS Insights</button>
+      </nav>
+      <div class="controls">
+        <div class="seg" role="group" aria-label="Data source">
+          <button data-source="real" class="on">Live</button>
+          <button data-source="demo">Demo</button>
+        </div>
+        <button class="icon-btn" id="theme" aria-label="Toggle light / dark theme" title="Light / dark">
+          <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5a7.5 7.5 0 0 1 0 15z" fill="currentColor"/></svg>
+        </button>
       </div>
-      <button class="icon-btn" id="theme" aria-label="Changer de thème" title="Thème clair / sombre"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5a7.5 7.5 0 0 1 0 15z" fill="currentColor"/></svg></button>
     </div>
   </header>
 
   <div id="demo-banner" class="banner" hidden>
-    <strong>Mode démo</strong> — historique simulé pour illustrer le tableau de bord. Seul le dernier jour de Saffronyx est réel ; DemoBishop et DemoHero sont fictifs.
+    <strong>Demo mode</strong> — simulated history to preview the dashboard. Only Saffronyx's last day is real;
+    DemoBishop, DemoHero, the peers and the events are fictional. GMS Insights always shows real data.
   </div>
-
-  <nav class="tabs" id="tabs" aria-label="Personnages"></nav>
 
   <main id="view"></main>
 
   <footer class="foot">
-    Données : classements publics Nexon GMS (mise à jour quotidienne) · Culvert & Flag Race saisis à la main ·
-    <a href="https://github.com/" id="repo-link">code source</a>
+    Data: Nexon GMS public rankings (daily) · Culvert & Flag Race entered by hand ·
+    <a href="https://github.com/" id="repo-link">source code</a>
   </footer>
 
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs><linearGradient id="gauge-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff8a3d"/><stop offset="100%" stop-color="#ff4d8d"/>
+    </linearGradient></defs>
+  </svg>
   <script src="assets/app.js"></script>
 </body>
 </html>
