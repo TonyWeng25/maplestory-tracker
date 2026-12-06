@@ -1,6 +1,22 @@
 {
   "_comment": "Personnages suivis. 'name' = nom exact in-game. 'region' = 'eu' ou 'na'. Le monde et la classe sont détectés automatiquement.",
   "characters": [
-    { "name": "Saffronyx", "region": "eu", "label": "Main" }
+    {
+      "name": "Saffronyx",
+      "region": "eu",
+      "label": "Main"
+    },
+    {
+      "name": "RubyOnyx",
+      "region": "eu"
+    },
+    {
+      "name": "Norffasyx",
+      "region": "eu"
+    },
+    {
+      "name": "CrimsonMoon",
+      "region": "eu"
+    }
   ]
 }
