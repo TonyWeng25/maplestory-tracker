@@ -4,7 +4,7 @@ name: Daily snapshot
 
 on:
   schedule:
-    - cron: "37 19 * * *"     # 19:37 UTC, after Nexon refreshes its rankings
+    - cron: "0 0 * * *"       # every day at 00:00 UTC (GitHub may start it a few minutes late)
   workflow_dispatch: {}        # "Run workflow" button to start it by hand
 
 permissions:
