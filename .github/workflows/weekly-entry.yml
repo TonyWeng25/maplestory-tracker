@@ -1,4 +1,4 @@
-# Weekly entry form (Culvert / Flag Race):
+# Weekly entry form (Culvert score):
 # Actions tab → "Weekly entry" → Run workflow → fill in the fields.
 name: Weekly entry
 
@@ -11,10 +11,7 @@ on:
         default: "Saffronyx"
       culvert:
         description: "Culvert score"
-        required: false
-      flag_race:
-        description: "Flag Race score"
-        required: false
+        required: true
       week:
         description: "Any day of the target week, YYYY-MM-DD (empty = current week)"
         required: false
@@ -43,13 +40,11 @@ jobs:
         env:
           CHAR: ${{ inputs.character }}
           CULVERT: ${{ inputs.culvert }}
-          FLAG: ${{ inputs.flag_race }}
           WEEK: ${{ inputs.week }}
           NOTE: ${{ inputs.note }}
         run: |
           args=(weekly -c "$CHAR")
           [ -n "$CULVERT" ] && args+=(--culvert "$CULVERT")
-          [ -n "$FLAG" ]    && args+=(--flag "$FLAG")
           [ -n "$WEEK" ]    && args+=(--week "$WEEK")
           [ -n "$NOTE" ]    && args+=(--note "$NOTE")
           python -m tracker "${args[@]}"
