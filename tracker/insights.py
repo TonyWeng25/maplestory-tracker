@@ -1,4 +1,4 @@
-# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+# Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Community data: class peers (benchmark) and GMS demographics.
 
 Both rely on the fact that the ranking API returns any 10-rank slice in one request
@@ -8,6 +8,7 @@ Both rely on the fact that the ranking API returns any 10-rank slice in one requ
 from __future__ import annotations
 
 import logging
+import time
 from datetime import date, datetime, timedelta, timezone
 
 from . import levels
@@ -80,49 +81,84 @@ def _total(row: dict) -> int:
     return levels.total_exp(int(row["level"]), int(row.get("exp") or 0))
 
 
-def count_at_least(board: _Board, level: int, lo: int, hi: int) -> int:
+def count_at_least(board: _Board, level: int, lo: int, hi: int, guess: int | None = None) -> int:
     """Number of characters with level >= `level`, knowing the answer is in [lo, hi].
 
-    Leaderboards are sorted by lifetime EXP, and "level >= L" means "lifetime EXP >= EXP needed for L".
-    Lifetime EXP falls smoothly with rank, so we interpolate on log(EXP) to guess the cut-off rank
-    (usually 2-4 requests), alternating with plain bisection so the worst case stays logarithmic.
-    Each request resolves 10 ranks at once.
+    Leaderboards are sorted by lifetime EXP, and "level >= L" means "lifetime EXP >= EXP needed for L",
+    so the answer is the rank where lifetime EXP crosses that value. Each request reads 10 ranks.
+
+    1. Bracket: start next to `guess` (last week's count; the cut-off barely moves in a week) or,
+       without one, just below `lo`, and gallop away with doubling steps until the cut-off is
+       enclosed. Usually 1-2 requests, since counts are tiny next to the board size.
+    2. Narrow: interpolate on log(lifetime EXP), alternating with bisection so the worst case
+       stays logarithmic.
     """
     import math
     target = levels.cumulative_at_level()[level]
+    if hi <= lo:
+        return lo
     t_lo = t_hi = None                    # lifetime EXP observed at rank lo and rank hi + 1
-    step = 0
+    lo_known = hi_known = False           # bounds given by the caller are loose: tighten them first
+    for rows in board.cache.values():     # slices read for other thresholds often enclose this one
+        for r in rows:
+            rank, t = int(r["rank"]), _total(r)
+            if t >= target and rank >= lo:
+                lo, t_lo, lo_known = rank, t, True
+            elif t < target and rank - 1 <= hi:
+                hi, t_hi, hi_known = rank - 1, t, True
+    if hi <= lo:
+        return lo
+    if guess is not None and lo < guess <= hi:
+        start = guess - PAGE_SIZE // 2 + 1
+        lo_known = hi_known = False       # bracket around the guess, even inside known bounds
+    else:
+        start = lo + 1
+    gallop, step = PAGE_SIZE, 0
+
     while hi - lo > PAGE_SIZE:
-        mid = (lo + hi) // 2
-        if step % 2 == 0 and t_lo and t_hi and t_lo > target > t_hi > 0:
-            frac = (math.log(t_lo) - math.log(target)) / (math.log(t_lo) - math.log(t_hi))
-            mid = int(lo + frac * (hi - lo)) - PAGE_SIZE // 2
+        if not (lo_known and hi_known):   # phase 1: bracket
+            mid = start
+        else:                             # phase 2: narrow
+            mid = (lo + hi) // 2
+            if step % 2 == 0 and t_lo and t_hi and t_lo > target > t_hi > 0:
+                frac = (math.log(t_lo) - math.log(target)) / (math.log(t_lo) - math.log(t_hi))
+                mid = int(lo + frac * (hi - lo)) - PAGE_SIZE // 2
+            step += 1
         mid = min(max(mid, lo + 1), hi - PAGE_SIZE + 1)
-        step += 1
         rows = board.at(mid)
-        if not rows:
-            hi = mid - 1
+        if not rows:                      # past the end of the board
+            hi, hi_known = mid - 1, True
+            start = hi - gallop
+            gallop *= 2
             continue
         totals = [_total(r) for r in rows]
-        if totals[-1] >= target:
-            lo, t_lo = int(rows[-1]["rank"]), totals[-1]
-        elif totals[0] < target:
-            hi, t_hi = int(rows[0]["rank"]) - 1, totals[0]
-        else:
+        if totals[-1] >= target:          # whole slice qualifies: the cut-off is further down
+            lo, t_lo, lo_known = int(rows[-1]["rank"]), totals[-1], True
+            start = lo + 1 + gallop
+        elif totals[0] < target:          # nobody in the slice qualifies: the cut-off is above
+            hi, t_hi, hi_known = int(rows[0]["rank"]) - 1, totals[0], True
+            start = hi - gallop - PAGE_SIZE + 1
+        else:                             # the cut-off is inside this slice
             return max(int(r["rank"]) for r, t in zip(rows, totals) if t >= target)
-    rows = board.at(lo + 1) if hi > lo else []
+        gallop *= 2
+    if hi <= lo:
+        return lo
+    rows = board.at(lo + 1)
     inside = [int(r["rank"]) for r in rows if _total(r) >= target and int(r["rank"]) <= hi]
     return max(inside, default=lo)
 
 
-def threshold_counts(board: _Board) -> dict:
+def threshold_counts(board: _Board, previous: dict | None = None) -> dict:
+    """Counts of characters at or above each threshold. `previous` = last week's counts (warm start)."""
     board.at(1)                                    # fills board.total
     total = board.total or 0
-    out, hi, lo, counts = {"total": total}, total, 0, {}
-    # Highest threshold first: count(300) <= count(290) <= ... so each answer is the next lower bound
-    for t in THRESHOLDS:
-        counts[t] = count_at_least(board, t, lo, hi)
-        lo = counts[t]
+    out, hi, counts = {"total": total}, total, {}
+    # Lowest threshold first: its search reads slices spread down the board, which then enclose
+    # the higher thresholds (count(300) <= count(290) <= ... <= count(260) = their upper bound).
+    for t in sorted(THRESHOLDS):
+        guess = (previous or {}).get(f"ge_{t}")
+        counts[t] = count_at_least(board, t, 0, hi, guess if guess is not None and guess <= hi else None)
+        hi = counts[t]
     out.update({f"ge_{t}": counts[t] for t in THRESHOLDS})
     return out
 
@@ -131,45 +167,69 @@ class Blocked(NexonError):
     pass
 
 
-def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs=None) -> tuple[int, int]:
+def _previous_counts(conn, region: str, day: str) -> dict:
+    """Latest counts stored before `day`, per (scope, key): the warm start of this week's search."""
+    q = """SELECT d.scope, d.key, d.ge_260, d.ge_270, d.ge_280, d.ge_290, d.ge_300 FROM demographics d
+           JOIN (SELECT scope, key, MAX(snapshot_date) AS sd FROM demographics
+                 WHERE region = ? AND snapshot_date < ? GROUP BY scope, key) p
+             ON p.scope = d.scope AND p.key = d.key AND p.sd = d.snapshot_date
+           WHERE d.region = ?"""
+    return {(r[0], r[1]): {f"ge_{t}": v for t, v in zip((260, 270, 280, 290, 300), r[2:])}
+            for r in conn.execute(q, (region, day, region))}
+
+
+def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs=None,
+                         deadline: float | None = None) -> dict:
     """Weekly snapshot: Lv 260/270/280/290/300 counts per class and per world of the region.
 
-    Returns (boards stored this run, boards still missing). Raises Blocked after
-    MAX_CONSECUTIVE_FAILURES refused boards in a row, keeping what was stored so far.
+    Resumable: boards already stored for the week are skipped. Stops cleanly before starting a
+    board once `deadline` (time.monotonic() value) has passed, and raises Blocked after
+    MAX_CONSECUTIVE_FAILURES refused boards in a row. Every board is committed as soon as it is
+    counted, so nothing is lost either way.
+
+    Returns {"stored": boards counted this run, "failed": boards refused, "left": boards not tried
+    (out of time), "done": boards of the week already stored before this run}.
     """
     day = day or demographics_week(datetime.now(timezone.utc).date()).isoformat()
-    rows, failures, missing = 0, 0, 0
+    stored, failures, failed = 0, 0, 0
     targets = [("job", j, dict(id=j, reboot_index=0)) for j in (jobs or FINAL_JOBS)]
     targets += [("world", world_name(w), dict(id=w)) for w in REGION_WORLDS.get(client.region, [])]
     done = {(r[0], r[1]) for r in conn.execute(
         "SELECT scope, key FROM demographics WHERE snapshot_date=? AND region=?", (day, client.region))}
-    for scope, key, params in targets:
-        if (scope, key) in done:                   # resumable: a re-run only fills what is missing
-            continue
+    todo = [t for t in targets if (t[0], t[1]) not in done]   # resumable: only fill what is missing
+    previous = _previous_counts(conn, client.region, day)
+    result = {"stored": 0, "failed": 0, "left": 0, "done": len(targets) - len(todo)}
+    for i, (scope, key, params) in enumerate(todo):
+        if deadline is not None and time.monotonic() > deadline:
+            result.update(stored=stored, failed=failed, left=len(todo) - i)
+            log.warning("  time budget used up: %s boards left for the next pass", len(todo) - i)
+            return result
         board = _Board(client, scope, **params)
+        t0, calls0 = time.monotonic(), client.calls
         try:
-            c = threshold_counts(board)
+            c = threshold_counts(board, previous.get((scope, key)))
             failures = 0
         except NexonError as exc:
             log.warning("  demographics %s: %s", key, exc)
             failures += 1
-            missing += 1
+            failed += 1
             if failures >= MAX_CONSECUTIVE_FAILURES:
-                conn.commit()
-                raise Blocked(f"{failures} boards refused in a row after {client.calls} calls — "
-                              f"Nexon is rate-limiting this IP; {rows} boards stored, re-run later this week")
+                result.update(stored=stored, failed=failed, left=len(todo) - i - 1)
+                raise Blocked(f"{failures} boards refused in a row ({client.stats()}): Nexon is "
+                              f"rate-limiting this IP. {stored} boards stored this run.") from exc
             continue
         conn.execute(
             "INSERT OR REPLACE INTO demographics VALUES (?,?,?,?,?,?,?,?,?,?)",
             (day, client.region, scope, key, c["total"], c["ge_260"], c["ge_270"],
              c["ge_280"], c["ge_290"], c["ge_300"]),
         )
-        rows += 1
         conn.commit()                              # commit per board: nothing is lost if the job is killed
-        log.info("  %-18s total %7s · 260+ %5s · 290+ %4s · 300 %3s (%s calls so far)",
-                 key, c["total"], c["ge_260"], c["ge_290"], c["ge_300"], client.calls)
-    conn.commit()
-    return rows, missing
+        stored += 1
+        log.info("  %-18s total %7s · 260+ %5s · 290+ %4s · 300 %3s · %2s calls, %3.0f s%s",
+                 key, c["total"], c["ge_260"], c["ge_290"], c["ge_300"], client.calls - calls0,
+                 time.monotonic() - t0, "" if (scope, key) in previous else " (cold start)")
+    result.update(stored=stored, failed=failed)
+    return result
 
 
 def tracked_characters(conn) -> list[dict]:

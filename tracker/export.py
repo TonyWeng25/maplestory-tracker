@@ -128,7 +128,7 @@ def benchmark(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, max_days: int
     }
 
 
-COPYRIGHT = "© 2026 TonyWeng25 — Maple Tracker. All rights reserved. Game data © NEXON."
+COPYRIGHT = "© 2026 Tony WENG — Maple Tracker. All rights reserved. Game data © NEXON."
 
 
 def _neighbours(nb: pd.DataFrame, name: str, last) -> dict:
@@ -292,7 +292,7 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
 
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
         props = xw.book.properties
-        props.creator = props.lastModifiedBy = "TonyWeng25 — Maple Tracker"
+        props.creator = props.lastModifiedBy = "Tony WENG — Maple Tracker"
         props.title, props.description = "Maple Tracker export", COPYRIGHT
         for title, df in sheets.items():
             df.to_excel(xw, sheet_name=title, index=False)

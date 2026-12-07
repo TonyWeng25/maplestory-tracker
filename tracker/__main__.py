@@ -1,9 +1,10 @@
-# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+# Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Command line: python -m tracker <command>
 
   collect                     fetch today's snapshot for every character in config/characters.json
   peers                       capture the ~100 class-leaderboard neighbours of each character (benchmark)
-  demographics                count Lv 260/270/280/290/300 characters per class and world (~45 min, resumable)
+  demographics                count Lv 260/270/280/290/300 characters per class and world
+                              [--budget MIN]  (resumable: a re-run only fills the gaps)
   export                      write docs/data/*.json + data/export/*.xlsx/csv
   update                      collect + peers + export (what the daily GitHub Action runs)
   weekly  -c NAME --culvert N [--week YYYY-MM-DD] [--note TXT]
@@ -20,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -63,23 +65,50 @@ def cmd_peers(a):
     return 0
 
 
+def _gh(kind: str, msg: str) -> None:
+    """GitHub Actions annotation (shown on the run page, even to visitors who are not signed in)."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::{kind}::{msg}", flush=True)
+
+
+def _summary(lines: list[str]) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+
+
 def cmd_demographics(a):
-    """Exit code 1 when the snapshot is incomplete, so the run shows as failed in GitHub Actions."""
+    """Exit 0 when the week is complete or the time budget ran out after progress (a catch-up pass
+    resumes it), exit 1 when Nexon blocked us or a pass stored nothing (shows red in GitHub Actions)."""
+    import time
     conn = db.connect(a.db)
+    deadline = time.monotonic() + a.budget * 60 if a.budget else None
     regions = sorted({c.get("region", "eu") for c in collector.load_config()})
-    complete = True
+    week = insights.demographics_week(datetime.now(timezone.utc).date())
+    code, report = 0, [f"### GMS demographics · week of {week}", "",
+                       "| Region | Already stored | Stored now | Refused | Left | API | Outcome |",
+                       "|---|---|---|---|---|---|---|"]
     for region in regions:
         client = NexonClient(region=region, delay=1.1, retries=4, backoff=10)
-        logging.info("→ GMS %s demographics (week of %s)", region.upper(),
-                     insights.demographics_week(datetime.now(timezone.utc).date()))
+        logging.info("→ GMS %s demographics (week of %s)", region.upper(), week)
         try:
-            stored, missing = insights.collect_demographics(client, conn)
-            logging.info("✓ %s boards stored, %s missing, %s API calls", stored, missing, client.calls)
-            complete &= missing == 0
+            r = insights.collect_demographics(client, conn, deadline=deadline)
+            if r["left"] or r["failed"]:
+                outcome = (f"incomplete: {r['left'] + r['failed']} boards left for the next pass"
+                           if r["stored"] else "no progress")
+                _gh("warning" if r["stored"] else "error", f"{region.upper()} demographics {outcome}")
+                code = code or (0 if r["stored"] else 1)
+            else:
+                outcome = "complete" if r["stored"] else "already complete"
         except insights.Blocked as exc:
-            logging.error("✗ %s", exc)
-            complete = False
-    return 0 if complete else 1
+            r, outcome, code = {"done": "-", "stored": "-", "failed": "-", "left": "-"}, "blocked", 1
+            _gh("error", f"{region.upper()} demographics: {exc}")
+        logging.info("✓ %s: %s (%s)", region.upper(), outcome, client.stats())
+        report.append(f"| {region.upper()} | {r['done']} | {r['stored']} | {r['failed']} | {r['left']} "
+                      f"| {client.stats()} | {outcome} |")
+    _summary(report)
+    return code
 
 
 def cmd_update(a):
@@ -163,7 +192,10 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("collect").set_defaults(fn=cmd_collect)
     sub.add_parser("peers").set_defaults(fn=cmd_peers)
-    sub.add_parser("demographics").set_defaults(fn=cmd_demographics)
+    dm = sub.add_parser("demographics")
+    dm.add_argument("--budget", type=float, default=0,
+                    help="stop cleanly after this many minutes (0 = no limit); a re-run resumes")
+    dm.set_defaults(fn=cmd_demographics)
     sub.add_parser("export").set_defaults(fn=cmd_export)
     sub.add_parser("update").set_defaults(fn=cmd_update)
     w = sub.add_parser("weekly")

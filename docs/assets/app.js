@@ -1,4 +1,4 @@
-/*! Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE). */
+/*! Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE). */
 /* Maple Tracker — static dashboard (GitHub Pages).
  * Reads data/dashboard.json (live) or data/demo.json (?demo), plus data/insights.json (GMS demographics).
  */
@@ -12,6 +12,11 @@
     view: params.get("view") || "characters",
     active: params.get("c") || null,
     pinned: (() => { try { return localStorage.getItem("mt-pinned") === "1"; } catch (_) { return false; } })(),
+    range: (() => {
+      const v = params.has("range") ? Number(params.get("range")) : (() => { try { return Number(localStorage.getItem("mt-range") ?? 30); } catch (_) { return 30; } })();
+      return [7, 14, 30, 90, 180, 365, 0].includes(v) ? v : 30;
+    })(),
+    remount: null,          // re-draws the time-series charts of the current view when the range changes
     threshold: [260, 270, 280, 290, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
     data: null,
     insights: null,
@@ -60,6 +65,51 @@
     if (gap === null || gap === undefined || gap === 0) return `steady`;
     const up = gap < 0;
     return `<span class="${up ? "up" : "down"}">${up ? "▲" : "▼"} ${int(Math.abs(gap))}</span>`;
+  }
+
+  // ------------------------------------------------------------------ chart date range (global)
+  const RANGES = [[7, "7D"], [14, "14D"], [30, "30D"], [90, "3M"], [180, "6M"], [365, "1Y"], [0, "All"]];
+  const addDays = (s, n) => new Date(Date.parse(s + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+  const spanDays = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1 : 0);
+  /** Window of the last `days` days ending on the latest snapshot, never before the first one. */
+  function windowOf(first, last, days = state.range) {
+    if (!first || !last) return null;
+    const from = days ? addDays(last, -(days - 1)) : first;
+    return { from: from < first ? first : from, to: last, days };
+  }
+  const within = (w, d) => !w || (d >= w.from && d <= w.to);
+  function rangeLabel(w) {
+    return w ? `${dshort(w.from)} – ${dshort(w.to)}` : "";
+  }
+  /** Segmented control. Options longer than the history show the same thing as "All": dimmed, still clickable. */
+  function rangeControl(span) {
+    let covered = false;
+    return `<div class="seg range" role="group" aria-label="Chart date range">${RANGES.map(([d, l]) => {
+      const same = d && span && d >= span && covered;
+      if (d && span && d >= span) covered = true;
+      const title = d ? `Last ${d} days${same ? ` (only ${plural(span, "day")} of history: same as All)` : ""}` : "Whole history";
+      return `<button type="button" data-range="${d}" class="${state.range === d ? "on" : ""}${same ? " same" : ""}"
+        aria-pressed="${state.range === d}" title="${title}">${l}</button>`;
+    }).join("")}</div>`;
+  }
+  function setRange(days) {
+    if (days === state.range) return;
+    state.range = days;
+    try { localStorage.setItem("mt-range", String(days)); } catch (_) { /* per-viewer convenience only */ }
+    document.querySelectorAll("[data-range]").forEach((b) => {
+      const on = Number(b.dataset.range) === days;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    });
+    if (state.remount) state.remount();
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-range]");
+    if (b) setRange(Number(b.dataset.range));
+  });
+  /** Pin a time axis to the window, so every chart of the view shows the same dates. */
+  function clampX(o, w) {
+    if (w && w.from < w.to) Object.assign(o.scales.x, { min: w.from, max: w.to });
+    return o;
   }
 
   // ------------------------------------------------------------------ count-up animation
@@ -190,14 +240,20 @@
     };
   }
 
-  function mount(id, config) {
+  /** Draw a chart. `timed` charts follow the date range: they are re-drawn by state.remount(). */
+  function mount(id, config, { timed = false, empty = "No data yet — it fills in as daily snapshots come in." } = {}) {
     const el = document.getElementById(id);
     if (!el || !window.Chart) return;
+    const old = state.charts.findIndex((ch) => ch.canvas === el);
+    if (old >= 0) state.charts.splice(old, 1)[0].destroy();
+    el.parentElement.querySelector(".empty")?.remove();
     const pts = config.data.datasets.reduce((n, ds) => n + ds.data.filter((p) => (p && typeof p === "object" ? p.y : p) != null).length, 0);
+    el.hidden = !pts;
     if (!pts) {
-      el.parentElement.innerHTML = `<p class="empty">No data yet — it fills in as daily snapshots come in.</p>`;
+      el.insertAdjacentHTML("afterend", `<p class="empty">${empty}</p>`);
       return;
     }
+    if (timed && state.remounting) config.options.animation = reduced ? false : { duration: 350 };   // range switch: no full intro
     state.charts.push(new Chart(el, config));
   }
 
@@ -231,6 +287,7 @@
   function render() {
     state.charts.forEach((c) => c.destroy());
     state.charts = [];
+    state.remount = null;
     document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
     const view = document.getElementById("view");
     const d = state.data;
@@ -287,6 +344,7 @@
     const lastWeek = [...(c.weekly || [])].reverse().find((w) => w.culvert !== null);
     const prevWeek = lastWeek ? [...c.weekly].reverse().find((w) => w.week_start < lastWeek.week_start && w.culvert !== null) : null;
     const p = Lt.exp_pct ?? 100, region = esc((c.region || "").toUpperCase());
+    const span = spanDays(h[0]?.d, h.at(-1)?.d);
 
     view.innerHTML = `
       ${roster(chars)}
@@ -327,7 +385,12 @@
       ${h.length < 2 ? `<div class="notice">Only one snapshot so far (${date(Lt.snapshot_date)}). Charts fill in automatically every day;
         until then the pace is estimated from Nexon's weekly ranking. <button class="btn primary" data-go-demo>Preview with the demo</button></div>` : ""}
 
-      <div class="grid g-2 section">
+      <div class="chart-toolbar section reveal" style="--i:3">
+        <div><span class="eyebrow">Charts</span><span class="range-note" data-range-note></span></div>
+        ${rangeControl(span)}
+      </div>
+
+      <div class="grid g-2">
         <section class="card reveal" style="--i:3">
           <h2>Level progression</h2>
           <p class="hint">Level + EXP % (294.55 = Lv 294 at 55%)</p>
@@ -340,7 +403,7 @@
         </section>
       </div>
 
-      ${benchmarkCard(c, color)}
+      ${benchmarkCard(c)}
 
       <section class="card section reveal" style="--i:6">
         <h2>Rankings</h2>
@@ -350,33 +413,13 @@
         </div>
       </section>
 
-      <div class="grid g-2 section">
+      <div class="grid g-21 section">
         <section class="card reveal" style="--i:7">
           <h2>Culvert score</h2>
-          <p class="hint">Weekly, entered by hand (GitHub form or <code>python -m tracker weekly</code>)</p>
+          <p class="hint">Weekly, entered by hand (GitHub form or <code>python -m tracker weekly</code>) · shows at least the last 8 weeks</p>
           <div class="chart"><canvas id="ch-culvert"></canvas></div>
         </section>
         <section class="card reveal" style="--i:8">
-          <h2>Legion raid power</h2>
-          <p class="hint">Current Legion level: <b>${int(Lt.legion_level)}</b></p>
-          <div class="chart"><canvas id="ch-raid"></canvas></div>
-        </section>
-      </div>
-
-      ${goalsCard(c)}
-
-      <div class="grid g-21 section">
-        <section class="card reveal" style="--i:11">
-          <div class="row-actions"><div><h2>History</h2><p class="hint" style="margin:0">${plural(h.length, "snapshot")} since ${date(c.first_seen)}</p></div>
-            <button class="btn" id="csv">Download CSV</button></div>
-          <div class="tbl-wrap tbl-scroll"><table>
-            <thead><tr><th>Date</th><th>Level</th><th>EXP %</th><th>EXP gained</th><th>Overall</th><th>World</th><th>Class</th><th>Class · ${esc(c.world_scope || "world")}</th><th>Legion</th></tr></thead>
-            <tbody>${[...h].reverse().map((r) => `<tr><td>${date(r.d)}</td><td class="num">${r.lvl}</td><td class="num">${r.pct === null ? "—" : nf2.format(r.pct)}</td>
-              <td class="num">${big(r.gained)}</td><td class="num">${int(r.r_overall)}</td><td class="num">${int(r.r_world)}</td>
-              <td class="num">${int(r.r_job)}</td><td class="num">${int(r.r_job_world)}</td><td class="num">${int(r.legion)}</td></tr>`).join("")}</tbody>
-          </table></div>
-        </section>
-        <section class="card reveal" style="--i:12">
           <h2>Level-ups</h2>
           <p class="hint">First day each level appears in the snapshots</p>
           ${c.level_ups.length ? `<ul class="timeline">${[...c.level_ups].reverse().map((u, i, arr) => {
@@ -385,50 +428,74 @@
             return `<li><span><span class="lv">Lv ${u.level}</span>${span !== null ? `<span class="gap">${span} days</span>` : ""}</span><span>${date(u.date)}</span></li>`;
           }).join("")}</ul>` : `<p class="empty">The first level-up will show up here.</p>`}
         </section>
-      </div>`;
+      </div>
+
+      ${goalsCard(c)}
+
+      <section class="card section reveal" style="--i:11">
+        <div class="row-actions"><div><h2>History</h2><p class="hint" style="margin:0">${plural(h.length, "snapshot")} since ${date(c.first_seen)} · all dates, whatever the chart range</p></div>
+          <button class="btn" id="csv">Download CSV</button></div>
+        <div class="tbl-wrap tbl-scroll"><table>
+          <thead><tr><th>Date</th><th>Level</th><th>EXP %</th><th>EXP gained</th><th>Overall</th><th>World</th><th>Class</th><th>Class · ${esc(c.world_scope || "world")}</th><th>Legion</th><th>Raid power</th></tr></thead>
+          <tbody>${[...h].reverse().map((r) => `<tr><td>${date(r.d)}</td><td class="num">${r.lvl}</td><td class="num">${r.pct === null ? "—" : nf2.format(r.pct)}</td>
+            <td class="num">${big(r.gained)}</td><td class="num">${int(r.r_overall)}</td><td class="num">${int(r.r_world)}</td>
+            <td class="num">${int(r.r_job)}</td><td class="num">${int(r.r_job_world)}</td><td class="num">${int(r.legion)}</td><td class="num">${big(r.raid)}</td></tr>`).join("")}</tbody>
+        </table></div>
+      </section>`;
 
     bindRoster(view);
     document.getElementById("csv").addEventListener("click", () => downloadCsv(c));
+    state.remount = () => { state.remounting = true; mountCharacterCharts(c, color); state.remounting = false; };
+    mountCharacterCharts(c, color);
+    mountBenchmark(c, color);
+    mountGoals(c);
+    watchRoster(view);
+  }
+
+  /** Time-series charts of a character, limited to the selected date range. */
+  function mountCharacterCharts(c, color) {
+    const all = c.history, w = windowOf(all[0]?.d, all.at(-1)?.d), h = all.filter((r) => within(w, r.d));
+    const note = w ? `${rangeLabel(w)} · ${plural(h.length, "snapshot")}` : "";
+    document.querySelectorAll("[data-range-note]").forEach((el) => (el.textContent = note));
+    const emptyRange = "No snapshot in this date range.";
     const pts = (key) => h.map((r) => ({ x: r.d, y: r[key] })).filter((q) => q.y !== null && q.y !== undefined);
 
     mount("ch-level", { type: "line", data: { datasets: [line("Level", color, pts("lvl_dec"), { fill: "start", backgroundColor: gradientFill(color) })] },
-      options: baseOptions({ yFmt: (v) => nf2.format(v), tip: (ctx) => {
+      options: clampX(baseOptions({ yFmt: (v) => nf2.format(v), tip: (ctx) => {
         const r = h.find((x) => x.d === ctx.raw.x);
         return ` Lv ${r.lvl} · ${r.pct === null ? "MAX" : nf2.format(r.pct) + "%"}`;
-      } }) });
+      } }), w) }, { timed: true, empty: emptyRange });
 
-    const gains = h.map((r) => r.per_day), roll = rolling(gains, 7);
+    // 7-day average computed on the whole history, so it is right from the first day of the window
+    const roll = rolling(all.map((r) => r.per_day), 7), avg = new Map(all.map((r, i) => [r.d, roll[i]]));
     mount("ch-gain", { type: "bar", data: { datasets: [
-      { type: "bar", order: 1, label: "EXP / day", data: h.map((r, i) => ({ x: r.d, y: gains[i] })), ...barStyle(rgba(color, .85)),
+      { type: "bar", order: 1, label: "EXP / day", data: h.map((r) => ({ x: r.d, y: r.per_day })), ...barStyle(rgba(color, .85)),
         maxBarThickness: 18, categoryPercentage: .85, barPercentage: .9 },
-      line("7-day average", css("--maple-2"), h.map((r, i) => ({ x: r.d, y: roll[i] })), { pointRadius: 0 }),
-    ] }, options: (() => { const o = baseOptions({ yFmt: big }); o.scales.x.offset = true; return o; })() });
+      line("7-day average", css("--maple-2"), h.map((r) => ({ x: r.d, y: avg.get(r.d) })), { pointRadius: 0 }),
+    ] }, options: (() => { const o = clampX(baseOptions({ yFmt: big }), w); o.scales.x.offset = true; return o; })() },
+    { timed: true, empty: emptyRange });
 
     RANKINGS(c).forEach(({ key: k, id }) =>
       mount(id, { type: "line", data: { datasets: [line("Rank", color, pts(k), { fill: "end", backgroundColor: gradientFill(color) })] },
         options: (() => {
-          const o = baseOptions({ yReverse: true, yFmt: (v) => "#" + int(v) });
+          const o = clampX(baseOptions({ yReverse: true, yFmt: (v) => "#" + int(v) }), w);
           Object.assign(o.scales.y.ticks, { maxTicksLimit: 4, precision: 0 });
           return o;
-        })() }));
+        })() }, { timed: true, empty: emptyRange }));
 
-    const wk = (c.weekly || []).filter((w) => w.culvert !== null);
+    // Weekly score: a short range would leave one or two bars, so the window never shows fewer than 8 weeks
+    const ww = windowOf(all[0]?.d, all.at(-1)?.d, state.range && Math.max(state.range, 56));
+    const wk = (c.weekly || []).filter((x) => x.culvert !== null && (!ww || !state.range || addDays(x.week_start, 6) >= ww.from));
     mount("ch-culvert", { type: "bar", data: { datasets: [{
-      label: "Culvert", data: wk.map((w) => ({ x: w.week_start, y: w.culvert })),
+      label: "Culvert", data: wk.map((x) => ({ x: x.week_start, y: x.culvert })),
       ...barStyle(color), maxBarThickness: 28 }] },
       options: (() => {
         const o = baseOptions({ yFmt: int, tip: (ctx) => ` Culvert: ${int(ctx.parsed.y)}` });
         o.scales.x.time.unit = "week"; o.scales.x.offset = true;
         o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x);
         return o;
-      })() });
-
-    mount("ch-raid", { type: "line", data: { datasets: [line("Raid power", color, pts("raid"), { fill: "start", backgroundColor: gradientFill(color) })] },
-      options: baseOptions({ yFmt: big }) });
-
-    mountBenchmark(c, color);
-    mountGoals(c);
-    watchRoster(view);
+      })() }, { timed: true, empty: (c.weekly || []).some((x) => x.culvert !== null)
+        ? "No Culvert score in this date range." : "No Culvert score yet — enter it weekly." });
   }
 
   // ------------------------------------------------------------------ editable goals
@@ -579,6 +646,8 @@
     bar.innerHTML = `<div class="mini-roster-inner">${state.data.characters.map((c) => `
       <button class="mini-chip ${c.name === state.active ? "on" : ""}" style="--c:${colorOf(c._i)}" data-c="${esc(c.name)}">
         <span class="face">${sprite(c, "sprite", false)}</span>${esc(c.name)} <small>Lv ${c.latest.level}</small></button>`).join("")}
+      ${(() => { const h = state.data.characters.find((c) => c.name === state.active)?.history || [];
+                 return rangeControl(spanDays(h[0]?.d, h.at(-1)?.d)); })()}
       ${pinButton()}</div>`;
     const topH = document.querySelector(".topbar").offsetHeight;
     rosterObserver = new IntersectionObserver(([e]) => {
@@ -618,7 +687,7 @@
   }
 
   // ------------------------------------------------------------------ project 1: class benchmark
-  function benchmarkCard(c, color) {
+  function benchmarkCard(c) {
     const b = c.benchmark;
     const head = `<div class="eyebrow">Class benchmark</div><h2>You vs the ~100 ${esc(c.job)}s ranked around you</h2>`;
     if (!b || b.status !== "ok") {
@@ -673,7 +742,7 @@
   function downloadCsv(c) {
     const cols = ["d", "lvl", "pct", "lvl_dec", "total", "gained", "per_day", "r_overall", "r_world", "r_job", "r_job_world", "legion", "raid", "ach", "fame", "exp_week"];
     const head = ["date", "level", "exp_pct", "decimal_level", "total_exp", "exp_gained", "exp_per_day", "overall_rank", "world_rank", "class_rank", "class_rank_in_world", "legion", "raid_power", "achievement", "fame", "exp_week"];
-    const rows = [`# ${state.data.copyright || "© 2026 TonyWeng25 — Maple Tracker"}`, head.join(","),
+    const rows = [`# ${state.data.copyright || "© 2026 Tony WENG — Maple Tracker"}`, head.join(","),
       ...c.history.map((r) => cols.map((k) => r[k] ?? "").join(","))];
     const a = Object.assign(document.createElement("a"), {
       href: URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" })), download: `${c.name}_history.csv`,
@@ -685,20 +754,27 @@
   // ------------------------------------------------------------------ compare view
   function renderCompare(view) {
     const chars = state.data.characters;
+    const first = chars.map((c) => c.history[0]?.d).filter(Boolean).sort()[0];
+    const last = chars.map((c) => c.history.at(-1)?.d).filter(Boolean).sort().at(-1);
     view.innerHTML = `
-      <section class="card reveal">
+      <div class="chart-toolbar reveal">
+        <div><span class="eyebrow">Charts</span><span class="range-note" data-range-note></span></div>
+        ${rangeControl(spanDays(first, last))}
+      </div>
+      <section class="card section reveal">
         <div class="eyebrow">Compare</div><h2>Level progression</h2>
         <div class="legend" style="margin-top:8px">${chars.map((c) => `<span class="line" style="--c:${colorOf(c._i)}">${esc(c.name)}</span>`).join("")}</div>
         <div class="chart" style="height:340px"><canvas id="cmp-level"></canvas></div>
       </section>
       <div class="grid g-2 section">
         <section class="card reveal" style="--i:1">
-          <h2>EXP gained — last 30 days</h2>
-          <p class="hint">Total EXP over the period</p>
+          <h2 id="cmp-gain-title">EXP gained</h2>
+          <p class="hint" id="cmp-gain-hint">Total EXP over the period</p>
           <div class="chart"><canvas id="cmp-gain"></canvas></div>
         </section>
         <section class="card reveal" style="--i:2">
           <h2>Culvert per week</h2>
+          <p class="hint">Shows at least the last 8 weeks</p>
           <div class="legend">${chars.map((c) => `<span style="--c:${colorOf(c._i)}">${esc(c.name)}</span>`).join("")}</div>
           <div class="chart"><canvas id="cmp-culvert"></canvas></div>
         </section>
@@ -718,28 +794,46 @@
         </table></div>
       </section>`;
 
-    mount("cmp-level", { type: "line", data: { datasets: chars.map((c) =>
-      line(c.name, colorOf(c._i), c.history.map((r) => ({ x: r.d, y: r.lvl_dec })))) },
-      options: baseOptions({ yFmt: (v) => nf1.format(v) }) });
+    state.remount = () => { state.remounting = true; mountCompareCharts(chars, first, last); state.remounting = false; };
+    mountCompareCharts(chars, first, last);
+  }
 
-    const gained30 = chars.map((c) => {
-      const end = c.history.at(-1), cutoff = new Date(new Date(end.d) - 30 * 864e5).toISOString().slice(0, 10);
-      const start = c.history.find((r) => r.d >= cutoff) || end;
+  function mountCompareCharts(chars, first, last) {
+    const w = windowOf(first, last);
+    document.querySelectorAll("[data-range-note]").forEach((el) => (el.textContent = rangeLabel(w)));
+    const emptyRange = "No snapshot in this date range.";
+    mount("cmp-level", { type: "line", data: { datasets: chars.map((c) =>
+      line(c.name, colorOf(c._i), c.history.filter((r) => within(w, r.d)).map((r) => ({ x: r.d, y: r.lvl_dec })))) },
+      options: clampX(baseOptions({ yFmt: (v) => nf1.format(v) }), w) }, { timed: true, empty: emptyRange });
+
+    // EXP gained over the last N days: latest total minus the total N days earlier (or the first snapshot)
+    const days = state.range, gained = chars.map((c) => {
+      const end = c.history.at(-1);
+      if (!end) return null;
+      const base = days ? addDays(end.d, -days) : null;
+      const start = (base && [...c.history].reverse().find((r) => r.d <= base)) || c.history[0];
       return end.total - start.total;
     });
+    const short = days && spanDays(first, last) <= days;
+    document.getElementById("cmp-gain-title").textContent = days ? `EXP gained — last ${days} days` : "EXP gained — all history";
+    document.getElementById("cmp-gain-hint").textContent = short
+      ? `Total EXP over the period (only ${plural(spanDays(first, last) - 1, "day")} of history so far)` : "Total EXP over the period";
     mount("cmp-gain", { type: "bar", data: { labels: chars.map((c) => c.name), datasets: [{
-      label: "EXP 30 d", data: gained30, backgroundColor: chars.map((c) => colorOf(c._i)),
+      label: "EXP gained", data: gained, backgroundColor: chars.map((c) => colorOf(c._i)),
       borderRadius: { topLeft: 6, topRight: 6 }, borderSkipped: "start", maxBarThickness: 60 }] },
       options: (() => {
         const o = baseOptions({ yFmt: big, time: false });
         o.plugins.tooltip.callbacks.label = (ctx) => ` ${big(ctx.parsed.y)} EXP`;
         return o;
-      })() });
+      })() }, { timed: true });
 
+    const ww = windowOf(first, last, days && Math.max(days, 56));
     mount("cmp-culvert", { type: "line", data: { datasets: chars.map((c) =>
-      line(c.name, colorOf(c._i), (c.weekly || []).filter((w) => w.culvert !== null).map((w) => ({ x: w.week_start, y: w.culvert })))) },
+      line(c.name, colorOf(c._i), (c.weekly || []).filter((x) => x.culvert !== null && (!days || addDays(x.week_start, 6) >= ww.from))
+        .map((x) => ({ x: x.week_start, y: x.culvert })))) },
       options: (() => { const o = baseOptions({ yFmt: int }); o.scales.x.time.unit = "week";
-        o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x); return o; })() });
+        o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x); return o; })() },
+      { timed: true, empty: "No Culvert score in this date range." });
   }
 
   // ------------------------------------------------------------------ project 3: GMS insights
@@ -772,16 +866,16 @@
         <div class="card-head">
           <div><div class="eyebrow">GMS ${esc((regionKey || "").toUpperCase())} · snapshot of ${date(R.date)}</div>
             <h2 style="font-size:24px">Who plays what at endgame?</h2>
-            <p class="hint">Characters per class reaching a level, from the official class leaderboards (counted by interpolation search, ~2,200 requests a week).</p>
-            ${R.complete === false ? `<p class="hint" style="color:var(--bad)">Partial snapshot: the last weekly run stopped early — re-run it to complete the missing classes.</p>` : ""}</div>
+            <p class="hint">Characters per class reaching a level, from the official class leaderboards (counted every Thursday by a search that starts from the previous week's counts).</p>
+            ${R.complete === false ? `<p class="hint" style="color:var(--bad)">Partial snapshot: some classes are still missing. The weekly job completes it in catch-up passes (Thursday and Friday), or run the workflow by hand.</p>` : ""}</div>
           <div class="seg" role="group" aria-label="Level threshold">${ths.map((t) =>
             `<button data-th="${t}" class="${t === T ? "on" : ""}">${lab(t)}</button>`).join("")}</div>
         </div>
       </section>
 
       <div class="kpis section">
-        <section class="card kpi reveal" style="--i:1"><div class="eyebrow">Ranked characters</div><div class="v num">${counter(ranked)}</div><div class="d">all levels, all worlds</div></section>
-        <section class="card kpi reveal" style="--i:2"><div class="eyebrow">Level ${lab(T)}</div><div class="v num">${counter(sumJobs)}</div><div class="d">${share(sumJobs, ranked)} of ranked characters</div></section>
+        <section class="card kpi reveal" style="--i:1"><div class="eyebrow">Ranked characters</div><div class="v num">${counter(ranked)}</div><div class="d">${R.complete === false ? `${int(R.jobs.length)} classes counted so far` : "all levels, all worlds"}</div></section>
+        <section class="card kpi reveal" style="--i:2"><div class="eyebrow">Level ${lab(T)}</div><div class="v num">${counter(sumJobs)}</div><div class="d">${share(sumJobs, ranked)} of ranked characters${R.complete === false ? " (counted classes)" : ""}</div></section>
         <section class="card kpi reveal" style="--i:3"><div class="eyebrow">Most played at ${lab(T)}</div><div class="v" style="font-size:26px">${esc(lead.key)}</div><div class="d">${plural(lead[key], "character")} · ${share(lead[key], sumJobs)}</div></section>
         <section class="card kpi reveal" style="--i:4"><div class="eyebrow">Classes tracked</div><div class="v num">${tracked.size}</div><div class="d">${[...tracked].map(esc).join(" · ") || "—"}</div></section>
       </div>
@@ -796,11 +890,11 @@
           <section class="card reveal" style="--i:6">
             <h2>Worlds</h2>
             <p class="hint">Share of each world's characters reaching each level</p>
-            <div class="tbl-wrap"><table>
+            ${R.worlds.length ? `<div class="tbl-wrap"><table>
               <thead><tr><th>World</th><th>Ranked</th>${ths.map((t) => `<th>${lab(t)}</th>`).join("")}</tr></thead>
               <tbody>${R.worlds.map((w) => `<tr><td><b>${esc(w.key)}</b></td><td class="num">${int(w.total)}</td>${ths.map((t) =>
                 `<td class="num" title="${share(w["ge_" + t], w.total)}">${int(w["ge_" + t])}</td>`).join("")}</tr>`).join("")}</tbody>
-            </table></div>
+            </table></div>` : `<p class="empty">Worlds are counted after the classes: not done yet this week.</p>`}
           </section>
           <section class="card reveal" style="--i:7">
             <h2>Your characters in their class</h2>
@@ -851,7 +945,8 @@
 
     mount("ins-trend", { type: "line", data: { datasets: [line(`Lv ${lab(T)}`, css("--maple-2"),
       (R.history || []).map((r) => ({ x: r.d, y: r[key] })), { fill: "start", backgroundColor: gradientFill(css("--maple-2") || "#ff4d8d") })] },
-      options: (() => { const o = baseOptions({ yFmt: int }); o.scales.x.time.unit = "week"; return o; })() });
+      options: (() => { const o = baseOptions({ yFmt: int }); o.scales.x.time.unit = "week"; return o; })() },
+    { empty: "The trend appears once two complete weekly snapshots are stored." });
   }
 
   // ------------------------------------------------------------------ boot

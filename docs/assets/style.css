@@ -1,4 +1,4 @@
-/*! Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE). */
+/*! Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE). */
 /* Maple Tracker — "night sky over Henesys" theme.
    Dark is the default look; light follows the OS or the toggle. */
 
@@ -232,7 +232,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
 .mini-chip .face .sprite-ph { width: 34px; height: 34px; font-size: 15px; border-radius: 50%; }
 .mini-chip small { color: var(--text-secondary); font-weight: 600; }
 .mini-chip.on { border-color: var(--c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 35%, transparent); }
-.mini-roster .pin-btn { margin-left: auto; flex: none; }
+.mini-roster .pin-btn { flex: none; }
+.mini-roster .range { margin-left: auto; flex: none; }
 
 @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
 
@@ -326,6 +327,17 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
 
 /* ------------------------------------------------------------ charts */
 .chart { position: relative; height: 270px; }
+.chart canvas[hidden] { display: none; }
+
+/* Chart date range: one global control above the charts (mirrored in the pinned bar) */
+.chart-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.chart-toolbar .eyebrow { margin-right: 10px; }
+.range-note { color: var(--text-secondary); font-size: 13px; font-weight: 600; }
+.seg.range button { padding: 6px 12px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.seg.range button.on { background: var(--maple); color: #fff; box-shadow: 0 6px 18px -8px var(--maple-2); }
+.seg.range button.same:not(.on) { opacity: .5; }
+.mini-roster .seg.range { padding: 3px; }
+.mini-roster .seg.range button { padding: 5px 9px; font-size: 12px; }
 .chart.sm { height: 150px; }
 .chart.tall { height: 560px; }
 .mini-title { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
@@ -450,6 +462,9 @@ tbody tr:hover { background: var(--surface-2); }
   .roster { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 148px; overflow-x: auto; padding-bottom: 6px; }
   .mini-roster-inner { padding: 6px 14px; }
   .mini-chip small { display: none; }
+  .mini-roster .range { display: none; }
+  .chart-toolbar .seg.range { width: 100%; justify-content: space-between; }
+  .seg.range button { padding: 6px 8px; }
   .hero { flex-direction: column; text-align: center; }
   .hero .chips { justify-content: center; }
   .hero .lvl { align-items: center; }

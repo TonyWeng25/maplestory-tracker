@@ -1,4 +1,4 @@
-# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+# Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Client for Nexon's public GMS ranking API (the one behind nexon.com/maplestory/rankings).
 
 Undocumented, no key, no CORS (call it server-side: Python, GitHub Actions).
@@ -102,33 +102,55 @@ class NexonClient:
     delay: float = 0.6          # seconds between calls — stay far below Nexon's rate limit
     retries: int = 4
     backoff: float = 2.0        # first wait after a refused call; doubles each retry
-    timeout: float = 20.0
+    timeout: float = 15.0
+    max_delay: float = 6.0      # adaptive pacing never waits longer than this between calls
     calls: int = field(default=0, init=False)
+    refused: int = field(default=0, init=False)     # 403/429/5xx answers and network errors
+    seconds: float = field(default=0.0, init=False)  # time spent in _get, waits included
 
     def __post_init__(self) -> None:
         self.session = requests.Session()
         self.session.headers.update(HEADERS)
+        self.base_delay = self.delay
+        self._streak = 0               # successful calls since the last narrowing
+
+    def _slow_down(self) -> None:
+        """Adaptive pacing: each refusal widens the gap between calls by 50%, every 25 successful calls narrow
+        it back. It settles where fewer than ~1 call in 25 is refused."""
+        self.delay = min(self.max_delay, max(self.delay, 0.5) * 1.5)
 
     def _get(self, board: str, params: dict) -> dict:
         url = f"{BASE_URL}/{self.region}/{board}"
-        last = None
-        for attempt in range(1, self.retries + 1):
-            try:
-                r = self.session.get(url, params=params, timeout=self.timeout)
-                self.calls += 1
-                if r.status_code == 200:
-                    time.sleep(self.delay)
-                    return r.json()
-                last = f"HTTP {r.status_code}: {r.text[:200]}"
-                if r.status_code in (403, 429, 500, 502, 503, 504):
-                    # Rate limited (observed after ~600 fast calls): back off hard, up to ~2 min
+        last, t0 = None, time.monotonic()
+        try:
+            for attempt in range(1, self.retries + 1):
+                try:
+                    r = self.session.get(url, params=params, timeout=self.timeout)
+                    self.calls += 1
+                    if r.status_code == 200:
+                        self._streak += 1
+                        if self._streak >= 25 and self.delay > self.base_delay:
+                            self.delay, self._streak = max(self.base_delay, self.delay / 1.5), 0
+                        time.sleep(self.delay)
+                        return r.json()
+                    last = f"HTTP {r.status_code}: {r.text[:200]}"
+                    if r.status_code not in (403, 429, 500, 502, 503, 504):
+                        break                                   # 404 etc.: no point retrying
+                except requests.RequestException as exc:
+                    last = repr(exc)
+                # Refused (rate limit observed after ~600 fast calls) or network error: back off hard
+                self.refused += 1
+                self._slow_down()
+                if attempt < self.retries:
                     time.sleep(min(120, self.backoff * 2 ** (attempt - 1)))
-                    continue
-                break                                       # 404 etc.: no point retrying
-            except requests.RequestException as exc:
-                last = repr(exc)
-                time.sleep(min(120, self.backoff * 2 ** (attempt - 1)))
-        raise NexonError(f"{board} {params} -> {last}")
+            raise NexonError(f"{board} {params} -> {last}")
+        finally:
+            self.seconds += time.monotonic() - t0
+
+    def stats(self) -> str:
+        per = self.seconds / self.calls if self.calls else 0
+        return (f"{self.calls} calls, {self.refused} refused, {per:.1f} s/call, "
+                f"pacing {self.delay:.1f} s")
 
     def search(self, board: str, name: str, **params) -> dict | None:
         """Return the ranking row of `name` on a board, or None if absent."""

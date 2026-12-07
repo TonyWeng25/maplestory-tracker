@@ -1,4 +1,4 @@
-# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+# Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Synthetic history for trying the dashboard and the notebook before real data accumulates.
 
 Writes to a SEPARATE database (data/demo.db) — never mixed with real snapshots.

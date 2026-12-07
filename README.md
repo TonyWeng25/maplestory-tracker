@@ -4,7 +4,7 @@
 
 <p align="center">
   MapleStory GMS progression tracker — daily snapshots, SQLite history, Jupyter analysis and an interactive dashboard.<br>
-  <sub>© 2026 TonyWeng25 · All rights reserved · see <a href="LICENSE">LICENSE</a></sub>
+  <sub>© 2026 Tony WENG · All rights reserved · see <a href="LICENSE">LICENSE</a></sub>
 </p>
 
 <p align="center">
@@ -40,8 +40,11 @@ of my class?* and *who plays what at endgame?*
 
 - **Characters** — compact selector (can be **pinned** so it follows you down the page), level & EXP bar,
   progress and ranking tiles, level / EXP-per-day charts, class benchmark, the 4 rankings with your
-  neighbours, Culvert, Legion, **editable goals** (change the goal level, the daily EXP, the time or the date
+  neighbours, Culvert, **editable goals** (change the goal level, the daily EXP, the time or the date
   and the others are recomputed; several projections side by side, saved in your browser), level-ups, history.
+- **Date range** — one control above the charts (7D · 14D · 30D · 3M · 6M · 1Y · All) sets every chart of
+  the page at once; it is mirrored in the pinned bar and remembered by your browser. Options longer than the
+  history so far are dimmed (they show the same as *All*). The weekly Culvert chart always shows at least 8 weeks.
 - **Compare** — all characters on the same charts and in one table.
 - **GMS Insights** — endgame population per class and world, with a level-threshold selector.
 - Light / dark theme, phone layout, demo mode with simulated data.
@@ -93,7 +96,7 @@ maplestory-tracker/
 pip install -r requirements-notebooks.txt     # or requirements.txt for collection only
 
 python -m tracker update                      # today's snapshot + neighbours + class peers + exports
-python -m tracker demographics                # weekly GMS counts (~45 min, resumable within the week)
+python -m tracker demographics --budget 90    # weekly GMS counts (resumable within the week)
 python -m tracker weekly -c Saffronyx --culvert 61500
 python -m tracker add-character MyAlt --region eu --label Mule
 python -m tracker demo                        # simulated data to try the dashboard
@@ -118,13 +121,26 @@ python -m pytest -q
 | Workflow | When | What it does |
 |---|---|---|
 | Daily snapshot | every day, **23:55 UTC** | 9 leaderboards + neighbours + class peers for every character, then exports |
-| Weekly GMS insights | **Thursdays, 00:00 UTC** | class & world demographics (~45 min) |
+| Weekly GMS insights | **Thursdays, 00:00 UTC** (+ catch-up passes, see below) | class & world demographics |
 
 GitHub starts scheduled runs on a best-effort basis and can be late by a few minutes (rarely up to an hour)
 at busy times. A daily run that starts between 00:00 and 03:00 UTC is still filed under the previous day,
 so a late start never leaves a gap. The two workflows share one data lock: on Thursdays the weekly job waits
-for the daily snapshot to finish. Demographics are filed under the week's Thursday, so if Nexon rate-limits
-a run, *Run workflow* again later in the week and it only collects what is missing.
+for the daily snapshot to finish.
+
+**How the weekly job copes with Nexon's rate limit.** Nexon answers requests from GitHub's servers much more
+slowly than from a home connection (often 10–20 s per request once it starts refusing). The job therefore:
+
+- searches each leaderboard starting from **last week's counts** — about 11 requests per class instead of ~45
+  (about 21 the very first week, when there is nothing to start from);
+- slows down by itself when Nexon refuses requests (up to 6 s between requests), and speeds up again after 25 clean ones;
+- works in **passes of at most 90 minutes**, saving each class as soon as it is counted. Demographics are filed
+  under the week's Thursday, and **catch-up passes** (Thursday 06:00, 12:00, 18:00, Friday 06:00, 18:00 UTC)
+  resume where the previous one stopped. A pass that finds the week complete stops after a few seconds and
+  commits nothing.
+
+Each run's summary page shows a table (classes stored, refused, left, requests, seconds per request), and
+an annotation explains a yellow (incomplete, the next pass resumes) or red (blocked or no progress) run.
 
 ### Day-to-day
 
@@ -144,8 +160,12 @@ macOS Finder: `Cmd + Shift + .`) and upload the `.github` folder, or create/edit
 `git push` or GitHub Desktop avoid the problem entirely.
 
 **HTTP 403 from Nexon / a red "Weekly GMS insights" run.** The ranking API has a firewall that blocks bursts.
-The collector stays at ~1 call per second, backs off on refusal and stops after 3 refused leaderboards in a row
-(the run then shows red, but everything collected so far is committed). Re-run it a few hours later.
+The collector stays at ~1 call per second, slows down further on refusal and stops after 3 refused
+leaderboards in a row (the run then shows red, but everything collected so far is committed). The catch-up
+passes retry automatically; you can also *Run workflow* by hand later in the week.
+
+**A weekly run hits the time limit.** It should not any more: each pass stops cleanly after 90 minutes. The
+summary table of the run shows how many seconds each request took; above ~10 s, Nexon is throttling GitHub.
 
 ## Database
 
@@ -178,7 +198,7 @@ automatically when the tracker opens them.
 
 ## License & attribution
 
-**© 2026 TonyWeng25. All rights reserved.** This repository is public so the dashboard can be viewed and the
+**© 2026 Tony WENG. All rights reserved.** This repository is public so the dashboard can be viewed and the
 code read as part of a portfolio. It is **not** open source: copying, modifying, redistributing, republishing
 or presenting this work (code, design, texts, analyses) as your own is not permitted without prior written
 permission. See [LICENSE](LICENSE) for the full terms. Questions or reuse requests: open an issue on this repository.

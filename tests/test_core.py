@@ -1,4 +1,4 @@
-# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+# Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Run with: python -m pytest -q"""
 
 import json
@@ -106,7 +106,88 @@ def test_demographics_count_matches_brute_force():
     for t in insights.THRESHOLDS:
         assert got[f"ge_{t}"] == sum(r["level"] >= t for r in rows), t
     assert got["total"] == len(rows)
-    assert FakeClient.calls < 60          # pure bisection would need ~60 for 5 thresholds
+    assert FakeClient.calls < 40          # pure bisection would need ~60 for 5 thresholds
+    cold = FakeClient.calls
+
+    # Warm start from last week's counts (a few % lower): same exact answer, far fewer requests
+    FakeClient.calls = 0
+    last_week = {k: int(v * 0.97) for k, v in got.items()}
+    again = insights.threshold_counts(insights._Board(FakeClient(), "job"), last_week)
+    assert again == got
+    assert FakeClient.calls < cold * 0.75, (FakeClient.calls, cold)
+
+
+def test_demographics_search_exact_on_awkward_boards():
+    """Empty, tiny and saturated boards, with good, bad and absurd guesses."""
+    import random
+    from tracker import insights
+
+    rnd = random.Random(7)
+    cum = levels.cumulative_at_level()
+    for total in (0, 1, 9, 10, 11, 57, 3000):
+        for _ in range(15):
+            lv = sorted(((rnd.choice([150, 259, 260, 270, 285, 290, 299, 300]), rnd.randint(0, 10**9))
+                         for _ in range(total)), key=lambda x: -levels.total_exp(*x))
+            rows = [{"rank": i + 1, "level": a, "exp": e} for i, (a, e) in enumerate(lv)]
+            truth = {f"ge_{t}": sum(levels.total_exp(r["level"], r["exp"]) >= cum[t] for r in rows)
+                     for t in insights.THRESHOLDS}
+
+            class C:
+                def slice(self, board, start, **kw):
+                    return len(rows), rows[start - 1:start + 9]
+
+            for guess in (None, truth, {k: rnd.randint(0, total + 40) for k in truth}):
+                got = insights.threshold_counts(insights._Board(C(), "job"), guess)
+                assert {k: got[k] for k in truth} == truth, (total, guess)
+
+
+def test_demographics_time_budget_then_resume(tmp_path):
+    """A pass that runs out of time stops between boards; the next pass only does what is left."""
+    import time
+    from tracker import insights
+
+    rows = [{"rank": i, "level": 300 - i // 50, "exp": 0} for i in range(1, 2001)]
+
+    class C:
+        region, calls = "eu", 0
+        def stats(self): return "test"
+        def slice(self, board, start, **kw):
+            C.calls += 1
+            return len(rows), rows[start - 1:start + 9]
+
+    conn = db.connect(tmp_path / "t.db")
+    jobs = ["Hero", "Paladin", "Bishop"]
+    r = insights.collect_demographics(C(), conn, day="2026-12-10", jobs=jobs, deadline=time.monotonic() - 1)
+    assert r == {"stored": 0, "failed": 0, "left": 5, "done": 0}       # 3 classes + 2 EU worlds
+    r = insights.collect_demographics(C(), conn, day="2026-12-10", jobs=jobs[:2])
+    assert r["stored"] == 4 and r["left"] == 0
+    r = insights.collect_demographics(C(), conn, day="2026-12-10", jobs=jobs)
+    assert r == {"stored": 1, "failed": 0, "left": 0, "done": 4}       # resumed: only Bishop was missing
+    # Next week starts from these counts
+    prev = insights._previous_counts(conn, "eu", "2026-12-17")
+    assert prev[("job", "Bishop")]["ge_290"] == 549
+
+
+def test_client_slows_down_when_refused(monkeypatch):
+    from tracker import nexon
+
+    answers = iter([403, 403, 200] + [200] * 60)
+
+    class Resp:
+        def __init__(self, code): self.status_code, self.text = code, ""
+        def json(self): return {"totalCount": 0, "ranks": []}
+
+    monkeypatch.setattr(nexon.requests.Session, "get", lambda *a, **k: Resp(next(answers)))
+    monkeypatch.setattr(nexon.time, "sleep", lambda s: None)
+    c = nexon.NexonClient(delay=1.0, backoff=0)
+    c.slice("job", 1, id="Hero")
+    assert (c.calls, c.refused, c.delay) == (3, 2, 2.25)    # 1 s -> 1.5 s -> 2.25 s between calls
+    for _ in range(25):
+        c.slice("job", 1, id="Hero")
+    assert c.delay == 1.5                                   # 25 clean calls: back towards 1 s
+    for _ in range(25):
+        c.slice("job", 1, id="Hero")
+    assert c.delay == 1.0
 
 
 def test_old_database_drops_flag_race_and_keeps_culvert(tmp_path):
@@ -183,6 +264,7 @@ def test_demographics_stop_when_blocked(tmp_path):
 
     class Refusing:
         region, calls = "eu", 0
+        def stats(self): return "test"
         def slice(self, *a, **k):
             Refusing.calls += 1
             raise NexonError("HTTP 403")
