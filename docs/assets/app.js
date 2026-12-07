@@ -285,6 +285,15 @@
 
   // ------------------------------------------------------------------ render
   function render() {
+    // The view is rebuilt from scratch: keep the horizontal scroll of the selectors (mobile)
+    // (remembered across views too, so coming back from Compare lands where you left it)
+    const keep = state.scrollKeep || (state.scrollKeep = {});
+    [".roster", ".mini-roster-inner"].forEach((q) => { const el = document.querySelector(q); if (el) keep[q] = el.scrollLeft; });
+    renderView();
+    Object.entries(keep).forEach(([q, x]) => { const el = document.querySelector(q); if (el && x) el.scrollLeft = x; });
+  }
+
+  function renderView() {
     state.charts.forEach((c) => c.destroy());
     state.charts = [];
     state.remount = null;
