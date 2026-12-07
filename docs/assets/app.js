@@ -13,8 +13,8 @@
     active: params.get("c") || null,
     pinned: (() => { try { return localStorage.getItem("mt-pinned") === "1"; } catch (_) { return false; } })(),
     range: (() => {
-      const v = params.has("range") ? Number(params.get("range")) : (() => { try { return Number(localStorage.getItem("mt-range") ?? 30); } catch (_) { return 30; } })();
-      return [7, 14, 30, 90, 180, 365, 0].includes(v) ? v : 30;
+      const v = params.has("range") ? Number(params.get("range")) : (() => { try { return Number(localStorage.getItem("mt-range") ?? 7); } catch (_) { return 7; } })();
+      return [7, 14, 30, 90, 180, 365, 0].includes(v) ? v : 7;
     })(),
     remount: null,          // re-draws the time-series charts of the current view when the range changes
     threshold: [260, 270, 280, 290, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
