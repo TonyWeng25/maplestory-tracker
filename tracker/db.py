@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS demographics (
     ge_260         INTEGER,
     ge_270         INTEGER,
     ge_280         INTEGER,
+    ge_285         INTEGER,                -- added Dec 2026 (NULL in older snapshots)
     ge_290         INTEGER,
     ge_300         INTEGER,
     PRIMARY KEY (snapshot_date, region, scope, key)
@@ -180,6 +181,10 @@ def _migrate(conn) -> None:
     for col in ("rank_job_world", "rank_job_world_change"):     # added Dec 2026
         if col not in snap_cols:
             conn.execute(f"ALTER TABLE snapshots ADD COLUMN {col} INTEGER")
+    demo_cols = {r[1] for r in conn.execute("PRAGMA table_info(demographics)")}
+    if "ge_285" not in demo_cols:                  # Lv 285 bracket added (Dec 2026)
+        conn.execute("ALTER TABLE demographics ADD COLUMN ge_285 INTEGER")
+        conn.commit()
     cols = {r[1] for r in conn.execute("PRAGMA table_info(weekly_manual)")}
     if "flag_race" in cols:                        # Flag Race tracking removed (Dec 2026)
         conn.execute("ALTER TABLE weekly_manual DROP COLUMN flag_race")

@@ -17,7 +17,7 @@
       return [7, 14, 30, 90, 180, 365, 0].includes(v) ? v : 7;
     })(),
     remount: null,          // re-draws the time-series charts of the current view when the range changes
-    threshold: [260, 270, 280, 290, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
+    threshold: [260, 270, 280, 285, 290, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
     data: null,
     insights: null,
     charts: [],
@@ -843,10 +843,29 @@
     const R = ins && ins.regions && (ins.regions[regionKey] || Object.values(ins.regions)[0]);
     if (!R) {
       view.innerHTML = `<div class="notice">No demographics snapshot yet. Run <code>python -m tracker demographics</code>
-        (or the <b>Weekly GMS insights</b> workflow) — it takes about 45 minutes.</div>`;
+        (or the <b>Weekly GMS insights</b> workflow, which runs every Thursday).</div>`;
       return;
     }
     const T = state.threshold, key = `ge_${T}`;
+    const ths = [260, 270, 280, 285, 290, 300];
+    const lab = (t) => (t === 300 ? "300" : t + "+");
+    const thSelector = `<div class="seg" role="group" aria-label="Level threshold">${ths.map((t) =>
+      `<button data-th="${t}" class="${t === T ? "on" : ""}">${lab(t)}</button>`).join("")}</div>`;
+    const bindThresholds = () => view.querySelectorAll("[data-th]").forEach((b) => b.addEventListener("click", () => {
+      state.threshold = Number(b.dataset.th);
+      const u = new URL(location.href); u.searchParams.set("lv", state.threshold); history.replaceState(null, "", u);
+      render();
+    }));
+    if (R.jobs.length && R.jobs.every((j) => j[key] === null || j[key] === undefined)) {
+      // A threshold added after this snapshot was taken (Lv 285, Dec 2026)
+      view.innerHTML = `<section class="card reveal"><div class="card-head">
+          <div><div class="eyebrow">GMS ${esc((regionKey || "").toUpperCase())} · snapshot of ${date(R.date)}</div>
+            <h2 style="font-size:24px">Who plays what at endgame?</h2></div>${thSelector}</div>
+          <p class="empty">Lv ${lab(T)} is not counted in this snapshot yet: it was added after it was taken.
+            The next weekly run fills it in.</p></section>`;
+      bindThresholds();
+      return;
+    }
     const jobs = [...R.jobs].sort((a, b) => b[key] - a[key] || b.total - a.total);
     const tracked = new Set(R.tracked_jobs || []);
     const sumJobs = jobs.reduce((s, j) => s + (j[key] || 0), 0);
@@ -857,9 +876,7 @@
       return;
     }
     const chars = (state.source === "real" ? state.data?.characters : []) || [];
-    const ths = [260, 270, 280, 290, 300];
-    const lab = (t) => (t === 300 ? "300" : t + "+");
-    const share = (a, b) => (b ? pct(a / b * 100, 2) : "—");
+    const share = (a, b) => (b && a !== null && a !== undefined ? pct(a / b * 100, 2) : "—");
 
     view.innerHTML = `
       <section class="card reveal">
@@ -868,8 +885,7 @@
             <h2 style="font-size:24px">Who plays what at endgame?</h2>
             <p class="hint">Characters per class reaching a level, from the official class leaderboards (counted every Thursday by a search that starts from the previous week's counts).</p>
             ${R.complete === false ? `<p class="hint" style="color:var(--bad)">Partial snapshot: some classes are still missing. The weekly job completes it in catch-up passes (Thursday and Friday), or run the workflow by hand.</p>` : ""}</div>
-          <div class="seg" role="group" aria-label="Level threshold">${ths.map((t) =>
-            `<button data-th="${t}" class="${t === T ? "on" : ""}">${lab(t)}</button>`).join("")}</div>
+          ${thSelector}
         </div>
       </section>
 
@@ -890,10 +906,11 @@
           <section class="card reveal" style="--i:6">
             <h2>Worlds</h2>
             <p class="hint">Share of each world's characters reaching each level</p>
-            ${R.worlds.length ? `<div class="tbl-wrap"><table>
-              <thead><tr><th>World</th><th>Ranked</th>${ths.map((t) => `<th>${lab(t)}</th>`).join("")}</tr></thead>
-              <tbody>${R.worlds.map((w) => `<tr><td><b>${esc(w.key)}</b></td><td class="num">${int(w.total)}</td>${ths.map((t) =>
-                `<td class="num" title="${share(w["ge_" + t], w.total)}">${int(w["ge_" + t])}</td>`).join("")}</tr>`).join("")}</tbody>
+            ${R.worlds.length ? `<div class="tbl-wrap"><table class="worlds">
+              <thead><tr><th>Level</th>${R.worlds.map((w) => `<th>${esc(w.key)}</th>`).join("")}</tr></thead>
+              <tbody><tr><td>Ranked</td>${R.worlds.map((w) => `<td class="num">${int(w.total)}</td>`).join("")}</tr>
+                ${ths.map((t) => `<tr class="${t === T ? "on" : ""}"><td>Lv ${lab(t)}</td>${R.worlds.map((w) => `<td class="num">${int(w["ge_" + t])}
+                  <small>${share(w["ge_" + t], w.total)}</small></td>`).join("")}</tr>`).join("")}</tbody>
             </table></div>` : `<p class="empty">Worlds are counted after the classes: not done yet this week.</p>`}
           </section>
           <section class="card reveal" style="--i:7">
@@ -916,11 +933,7 @@
         </div>
       </div>`;
 
-    view.querySelectorAll("[data-th]").forEach((b) => b.addEventListener("click", () => {
-      state.threshold = Number(b.dataset.th);
-      const u = new URL(location.href); u.searchParams.set("lv", state.threshold); history.replaceState(null, "", u);
-      render();
-    }));
+    bindThresholds();
 
     const maple = css("--maple-1");
     mount("ins-jobs", { type: "bar", data: { labels: jobs.map((j) => j.key), datasets: [{

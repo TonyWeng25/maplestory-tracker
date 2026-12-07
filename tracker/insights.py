@@ -15,7 +15,7 @@ from . import levels
 from .nexon import FINAL_JOBS, PAGE_SIZE, REGION_WORLDS, NexonClient, NexonError, world_name
 
 log = logging.getLogger("tracker")
-THRESHOLDS = (300, 290, 280, 270, 260)
+THRESHOLDS = (300, 290, 285, 280, 270, 260)
 MAX_CONSECUTIVE_FAILURES = 3   # 3 boards in a row refused = we are being blocked: stop
 MAX_STEPS = 200                # safety net for one threshold search (a real one takes < 30 requests)
 
@@ -179,18 +179,20 @@ class Blocked(NexonError):
 
 def _previous_counts(conn, region: str, day: str) -> dict:
     """Latest counts stored before `day`, per (scope, key): the warm start of this week's search."""
-    q = """SELECT d.scope, d.key, d.ge_260, d.ge_270, d.ge_280, d.ge_290, d.ge_300 FROM demographics d
+    cols = ", ".join(f"d.ge_{t}" for t in THRESHOLDS)
+    # `<=`: a row of the same week (stored before a threshold was added) is the best guess of all
+    q = f"""SELECT d.scope, d.key, {cols} FROM demographics d
            JOIN (SELECT scope, key, MAX(snapshot_date) AS sd FROM demographics
-                 WHERE region = ? AND snapshot_date < ? GROUP BY scope, key) p
+                 WHERE region = ? AND snapshot_date <= ? GROUP BY scope, key) p
              ON p.scope = d.scope AND p.key = d.key AND p.sd = d.snapshot_date
            WHERE d.region = ?"""
-    return {(r[0], r[1]): {f"ge_{t}": v for t, v in zip((260, 270, 280, 290, 300), r[2:])}
+    return {(r[0], r[1]): {f"ge_{t}": v for t, v in zip(THRESHOLDS, r[2:]) if v is not None}
             for r in conn.execute(q, (region, day, region))}
 
 
 def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs=None,
                          deadline: float | None = None) -> dict:
-    """Weekly snapshot: Lv 260/270/280/290/300 counts per class and per world of the region.
+    """Weekly snapshot: Lv 260/270/280/285/290/300 counts per class and per world of the region.
 
     Resumable: boards already stored for the week are skipped. Stops cleanly before starting a
     board once `deadline` (time.monotonic() value) has passed, and raises Blocked after
@@ -204,8 +206,11 @@ def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs
     stored, failures, failed = 0, 0, 0
     targets = [("job", j, dict(id=j, reboot_index=0)) for j in (jobs or FINAL_JOBS)]
     targets += [("world", world_name(w), dict(id=w)) for w in REGION_WORLDS.get(client.region, [])]
+    # A board counts as done only if every threshold is filled (rows stored before Lv 285 was added are redone)
+    filled = " AND ".join(f"ge_{t} IS NOT NULL" for t in THRESHOLDS)
     done = {(r[0], r[1]) for r in conn.execute(
-        "SELECT scope, key FROM demographics WHERE snapshot_date=? AND region=?", (day, client.region))}
+        f"SELECT scope, key FROM demographics WHERE snapshot_date=? AND region=? AND {filled}",
+        (day, client.region))}
     todo = [t for t in targets if (t[0], t[1]) not in done]   # resumable: only fill what is missing
     previous = _previous_counts(conn, client.region, day)
     result = {"stored": 0, "failed": 0, "left": 0, "done": len(targets) - len(todo)}
@@ -228,15 +233,16 @@ def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs
                 raise Blocked(f"{failures} boards refused in a row ({client.stats()}): Nexon is "
                               f"rate-limiting this IP. {stored} boards stored this run.") from exc
             continue
+        names = ["total", *(f"ge_{t}" for t in THRESHOLDS)]   # named: column order differs in migrated DBs
         conn.execute(
-            "INSERT OR REPLACE INTO demographics VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (day, client.region, scope, key, c["total"], c["ge_260"], c["ge_270"],
-             c["ge_280"], c["ge_290"], c["ge_300"]),
+            f"INSERT OR REPLACE INTO demographics (snapshot_date, region, scope, key, {', '.join(names)}) "
+            f"VALUES (?, ?, ?, ?, {', '.join('?' * len(names))})",
+            (day, client.region, scope, key, *(c[n] for n in names)),
         )
         conn.commit()                              # commit per board: nothing is lost if the job is killed
         stored += 1
-        log.info("  %-18s total %7s · 260+ %5s · 290+ %4s · 300 %3s · %2s calls, %3.0f s%s",
-                 key, c["total"], c["ge_260"], c["ge_290"], c["ge_300"], client.calls - calls0,
+        log.info("  %-18s total %7s · 260+ %5s · 285+ %5s · 300 %3s · %2s calls, %3.0f s%s",
+                 key, c["total"], c["ge_260"], c["ge_285"], c["ge_300"], client.calls - calls0,
                  time.monotonic() - t0, "" if (scope, key) in previous else " (cold start)")
     result.update(stored=stored, failed=failed)
     return result

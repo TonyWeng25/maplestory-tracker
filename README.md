@@ -33,7 +33,7 @@ of my class?* and *who plays what at endgame?*
 | EXP gained this week / month | Nexon weekly / monthly ranking | daily |
 | **Legion** level, raid power, rank · **achievement** score · **fame** | Nexon rankings | daily |
 | **Class peers**: the ~100 characters ranked around each of yours | Nexon class ranking | daily |
-| **GMS demographics**: Lv 260/270/280/290/300 counts per class and world | Nexon class & world rankings | weekly |
+| **GMS demographics**: Lv 260/270/280/285/290/300 counts per class and world | Nexon class & world rankings | weekly |
 | **Culvert score** | ✍️ entered by hand (no public source) | weekly |
 
 ## Dashboard
@@ -176,7 +176,7 @@ summary table of the run shows how many seconds each request took; above ~10 s, 
 | `rank_neighbors` | 1 / character / board / rank / day | the 2 characters above and below on each leaderboard |
 | `weekly_manual` | 1 / character / week | Culvert score, note (week = Monday) |
 | `class_peers` | 1 / peer / day | the ~100 class-leaderboard neighbours of each character |
-| `demographics` | 1 / class or world / week | ranked characters and Lv 260/270/280/290/300 counts |
+| `demographics` | 1 / class or world / week | ranked characters and Lv 260/270/280/285/290/300 counts |
 | `v_progress` | 1 / character / day | + `level_decimal`, `exp_gained`, `exp_per_day` (`LAG` window functions) |
 | `v_peer_gains` | 1 / peer / day | peers' EXP gained between two captures |
 | `v_latest`, `v_level_ups` | — | latest snapshot, first day of each level |

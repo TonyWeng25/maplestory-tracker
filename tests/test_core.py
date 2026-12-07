@@ -320,3 +320,48 @@ def test_demographics_search_with_tied_ranks():
         for guess in (None, truth, {k: max(0, v - 37) for k, v in truth.items()}):
             got = insights.threshold_counts(insights._Board(C(), "job"), guess)
             assert {k: got[k] for k in truth} == truth
+
+
+def test_lv285_added_to_existing_database(tmp_path, monkeypatch):
+    """A database from before Lv 285 gets the column; that week's boards are redone (warm-started from
+    their own counts) and the dashboard keeps older weeks' Lv 285 empty instead of 0."""
+    import sqlite3
+    from tracker import export, insights, nexon
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)          # demographics table as created before Dec 2026
+    old.execute("""CREATE TABLE demographics (snapshot_date TEXT NOT NULL, region TEXT NOT NULL, scope TEXT NOT NULL,
+        key TEXT NOT NULL, total INTEGER, ge_260 INTEGER, ge_270 INTEGER, ge_280 INTEGER, ge_290 INTEGER,
+        ge_300 INTEGER, PRIMARY KEY (snapshot_date, region, scope, key))""")
+    rows = [{"rank": i, "level": 300 - i // 50, "exp": 0} for i in range(1, 2001)]
+    true = {t: sum(r["level"] >= t for r in rows) for t in (260, 270, 280, 285, 290, 300)}
+    old.execute("INSERT INTO demographics VALUES ('2026-12-03','eu','job','Hero',2000,?,?,?,?,?)",
+                (true[260], true[270], true[280], true[290], true[300]))
+    old.commit(); old.close()
+
+    conn = db.connect(path)              # migrates
+    assert "ge_285" in {r[1] for r in conn.execute("PRAGMA table_info(demographics)")}
+
+    class C:
+        region, calls = "eu", 0
+        def stats(self): return "test"
+        def slice(self, board, start, **kw):
+            C.calls += 1
+            return len(rows), rows[start - 1:start + 9]
+
+    r = insights.collect_demographics(C(), conn, day="2026-12-03", jobs=["Hero"])
+    assert r["done"] == 0 and r["stored"] == 3                  # Hero redone (no Lv 285) + 2 EU worlds
+    got = conn.execute("SELECT ge_260, ge_280, ge_285, ge_290, ge_300 FROM demographics "
+                       "WHERE key='Hero'").fetchone()
+    got = tuple(got)
+    assert got == (true[260], true[280], true[285], true[290], true[300])
+    again = insights.collect_demographics(C(), conn, day="2026-12-03", jobs=["Hero"])
+    assert again["done"] == 3 and again["stored"] == 0
+
+    # An older week without Lv 285 stays "unknown" in the trend, not 0
+    conn.execute("INSERT INTO demographics (snapshot_date, region, scope, key, total, ge_260, ge_270, ge_280, "
+                 "ge_290, ge_300) VALUES ('2026-11-26','eu','job','Hero',1990,1,1,1,1,0)")
+    conn.commit(); conn.close()
+    monkeypatch.setattr(nexon, "FINAL_JOBS", ["Hero"])       # a "complete" week = every class counted
+    hist = {h["d"]: h for h in export.build_insights(path)["regions"]["eu"]["history"]}
+    assert hist["2026-11-26"]["ge_285"] is None and hist["2026-12-03"]["ge_285"] == true[285]

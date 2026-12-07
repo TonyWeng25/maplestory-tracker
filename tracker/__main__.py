@@ -3,7 +3,7 @@
 
   collect                     fetch today's snapshot for every character in config/characters.json
   peers                       capture the ~100 class-leaderboard neighbours of each character (benchmark)
-  demographics                count Lv 260/270/280/290/300 characters per class and world
+  demographics                count Lv 260/270/280/285/290/300 characters per class and world
                               [--budget MIN]  (resumable: a re-run only fills the gaps)
   export                      write docs/data/*.json + data/export/*.xlsx/csv
   update                      collect + peers + export (what the daily GitHub Action runs)
