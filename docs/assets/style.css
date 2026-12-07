@@ -204,6 +204,26 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
   padding: 2px 8px; border-radius: 999px; color: #fff; background: linear-gradient(140deg, var(--c), var(--maple-2));
 }
 
+/* "Add a character" card: same frame as a character, dashed and quiet until hovered */
+.add-card { display: block; color: inherit; text-decoration: none; border-style: dashed; border-color: var(--border-strong);
+  background: transparent; box-shadow: none; }
+.add-card .stage { background: radial-gradient(55% 50% at 50% 60%, color-mix(in srgb, var(--maple-1) 16%, transparent), transparent 70%); place-items: center; }
+.add-card .stage::after { display: none; }
+.add-plus { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; color: var(--text-secondary);
+  border: 1.5px dashed var(--border-strong); transition: color .25s, background .25s, border-color .25s, transform .25s; }
+.add-plus svg { width: 24px; height: 24px; }
+.add-card .char-info b { color: var(--text-secondary); }
+.add-card:hover { border-color: var(--maple-1); }
+.add-card:hover .add-plus { color: #fff; background: var(--maple); border-color: transparent; transform: scale(1.06); }
+.add-card:hover .char-info b { color: var(--text-primary); }
+.add-card:focus-visible, .add-chip:focus-visible { outline: 2px solid var(--maple-1); outline-offset: 2px; }
+.mini-chip.add-chip { padding: 3px; border-style: dashed; border-color: var(--border-strong); color: inherit; text-decoration: none; background: transparent; }
+.mini-chip.add-chip .face { background: none; }
+.mini-chip.add-chip .add-plus { width: 34px; height: 34px; border: 0; }
+.mini-chip.add-chip .add-plus svg { width: 16px; height: 16px; }
+.mini-chip.add-chip:hover { border-color: var(--maple-1); }
+.mini-chip.add-chip:hover .add-plus { color: #fff; background: var(--maple); }
+
 /* Pinned selector: compact bar under the header once the full selector has scrolled away */
 .mini-roster {
   position: fixed; left: 0; right: 0; top: var(--topbar-h, 70px); z-index: 19;

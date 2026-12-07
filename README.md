@@ -38,7 +38,8 @@ of my class?* and *who plays what at endgame?*
 
 ## Dashboard
 
-- **Characters** — compact selector (can be **pinned** so it follows you down the page), level & EXP bar,
+- **Characters** — compact selector (can be **pinned** so it follows you down the page; its **+** card opens
+  the *Add a character* form on GitHub), level & EXP bar,
   progress and ranking tiles, level / EXP-per-day charts, class benchmark, the 4 rankings with your
   neighbours, Culvert, **editable goals** (change the goal level, the daily EXP, the time or the date
   and the others are recomputed; several projections side by side, saved in your browser), level-ups, history.

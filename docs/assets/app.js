@@ -318,11 +318,20 @@
         <div class="char-info"><b>${esc(c.name)}</b><small>${esc(c.job || "?")} · ${esc(c.world_name || "")}</small>
           <div class="mini-bar"><i style="width:${Math.min(100, p)}%"></i></div></div>
       </button>`;
-    }).join("")}</section>`;
+    }).join("")}
+      <a class="char-card add-card reveal" style="--i:${chars.length}" href="${ADD_URL()}" target="_blank" rel="noopener"
+         title="Opens the “Add a character” workflow on GitHub: click Run workflow and enter the name">
+        <div class="stage"><span class="add-plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg></span></div>
+        <div class="char-info"><b>Add a character</b><small>Opens the GitHub form</small></div>
+      </a></section>`;
+  }
+  /** "Add a character" GitHub Actions form of this repository (derived from the Pages address). */
+  function ADD_URL() {
+    return document.getElementById("repo-link").href.replace(/\/$/, "") + "/actions/workflows/add-character.yml";
   }
 
   function bindRoster(view) {
-    view.querySelectorAll(".char-card").forEach((t) => t.addEventListener("click", () => {
+    view.querySelectorAll(".char-card[data-c]").forEach((t) => t.addEventListener("click", () => {
       state.active = t.dataset.c; setUrl(); render();
     }));
     view.querySelectorAll("[data-pin]").forEach((b) => b.addEventListener("click", togglePin));
@@ -646,6 +655,8 @@
     bar.innerHTML = `<div class="mini-roster-inner">${state.data.characters.map((c) => `
       <button class="mini-chip ${c.name === state.active ? "on" : ""}" style="--c:${colorOf(c._i)}" data-c="${esc(c.name)}">
         <span class="face">${sprite(c, "sprite", false)}</span>${esc(c.name)} <small>Lv ${c.latest.level}</small></button>`).join("")}
+      <a class="mini-chip add-chip" href="${ADD_URL()}" target="_blank" rel="noopener" aria-label="Add a character" title="Add a character">
+        <span class="face"><span class="add-plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg></span></span></a>
       ${(() => { const h = state.data.characters.find((c) => c.name === state.active)?.history || [];
                  return rangeControl(spanDays(h[0]?.d, h.at(-1)?.d)); })()}
       ${pinButton()}</div>`;
