@@ -1,3 +1,4 @@
+/*! Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE). */
 /* Maple Tracker — static dashboard (GitHub Pages).
  * Reads data/dashboard.json (live) or data/demo.json (?demo), plus data/insights.json (GMS demographics).
  */
@@ -10,6 +11,7 @@
     source: params.has("demo") ? "demo" : "real",
     view: params.get("view") || "characters",
     active: params.get("c") || null,
+    pinned: (() => { try { return localStorage.getItem("mt-pinned") === "1"; } catch (_) { return false; } })(),
     threshold: [260, 270, 280, 290, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
     data: null,
     insights: null,
@@ -58,13 +60,6 @@
     if (gap === null || gap === undefined || gap === 0) return `steady`;
     const up = gap < 0;
     return `<span class="${up ? "up" : "down"}">${up ? "▲" : "▼"} ${int(Math.abs(gap))}</span>`;
-  }
-  function days(n) {
-    if (n === null || n === undefined) return "—";
-    if (n < 1) return "< 1 day";
-    if (n < 60) return `${nf.format(Math.round(n))} days`;
-    if (n < 730) return `${nf1.format(n / 30.44)} months`;
-    return `${nf1.format(n / 365.25)} years`;
   }
 
   // ------------------------------------------------------------------ count-up animation
@@ -227,8 +222,8 @@
     });
   }
 
-  const sprite = (c, cls = "sprite") => c.img_url
-    ? `<img class="${cls}" src="${esc(c.img_url)}" alt="${esc(c.name)}" loading="lazy" referrerpolicy="no-referrer"
+  const sprite = (c, cls = "sprite", lazy = true) => c.img_url
+    ? `<img class="${cls}" src="${esc(c.img_url)}" alt="${esc(c.name)}" loading="${lazy ? "lazy" : "eager"}" referrerpolicy="no-referrer"
          onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'sprite-ph',textContent:this.alt.charAt(0)}))">`
     : `<span class="sprite-ph">${esc(c.name[0])}</span>`;
 
@@ -240,6 +235,7 @@
     const view = document.getElementById("view");
     const d = state.data;
     if (!d) return;
+    if (state.view !== "characters" && rosterObserver) { rosterObserver.disconnect(); miniRoster().classList.remove("show"); }
     if (state.view === "insights") renderInsights(view);
     else if (d.error || !d.characters.length) {
       view.innerHTML = `<div class="notice">${esc(d.error || "No character in the database yet.")}
@@ -254,7 +250,8 @@
   }
 
   function roster(chars) {
-    return `<section class="roster" aria-label="Characters">${chars.map((c, i) => {
+    return `<div class="roster-head"><span class="eyebrow">Characters</span>${pinButton()}</div>
+      <section class="roster" aria-label="Characters">${chars.map((c, i) => {
       const L = c.latest, p = L.exp_pct ?? 100;
       return `<button class="char-card reveal ${c.name === state.active ? "on" : ""}" style="--c:${colorOf(c._i)};--i:${i}" data-c="${esc(c.name)}"
                 aria-pressed="${c.name === state.active}">
@@ -271,14 +268,11 @@
     view.querySelectorAll(".char-card").forEach((t) => t.addEventListener("click", () => {
       state.active = t.dataset.c; setUrl(); render();
     }));
+    view.querySelectorAll("[data-pin]").forEach((b) => b.addEventListener("click", togglePin));
   }
 
   function tile(k, v, d, accent) {
     return `<div class="tile" ${accent ? `style="--accent:${accent}"` : ""}><div class="k">${esc(k)}</div><div class="v num">${v}</div><div class="d">${d || "&nbsp;"}</div></div>`;
-  }
-  function mini(title, value, id) {
-    return `<div><div class="mini-title"><span>${esc(title)}</span><b class="num">${value ? "#" + int(value) : "—"}</b></div>
-      <div class="chart sm"><canvas id="${id}"></canvas></div></div>`;
   }
   function deltaPct(a, b) {
     if (!b) return "";
@@ -292,7 +286,7 @@
     const pace = c.pace || {}, next = c.eta.next_level;
     const lastWeek = [...(c.weekly || [])].reverse().find((w) => w.culvert !== null);
     const prevWeek = lastWeek ? [...c.weekly].reverse().find((w) => w.week_start < lastWeek.week_start && w.culvert !== null) : null;
-    const p = Lt.exp_pct ?? 100;
+    const p = Lt.exp_pct ?? 100, region = esc((c.region || "").toUpperCase());
 
     view.innerHTML = `
       ${roster(chars)}
@@ -307,20 +301,25 @@
               <span class="pct num">${Lt.exp_pct === null ? "MAX" : counter(p, "pct2")}</span></div>
             <div class="xp" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><i data-w="${Math.min(100, p)}"></i></div>
             <div class="xp-caption">${Lt.level >= 300 ? "<span>Max level reached</span>"
-              : `<span>${big(Lt.exp)} EXP in level</span><span>${big(next.exp_left)} to Lv ${next.target}</span>`}</div>
+              : `<span>${big(Lt.exp)} EXP in level</span><span>${big(next.exp_left)} to Lv ${next.target}${next.date ? ` · ETA ${dshort(next.date)}` : ""}</span>`}</div>
           </div>
         </section>
 
         <section class="card reveal" style="--i:2">
+          <div class="tiles-group"><span class="eyebrow">Progress</span></div>
           <div class="tiles">
             ${tile("EXP / day", counter(pace.reference, "big"), esc(pace.basis || "no history yet"))}
-            ${tile(`Lv ${next.target} ETA`, next.date ? dshort(next.date) : "—", next.days !== null ? "in " + days(next.days) : "pace unknown")}
             ${tile("EXP this week", counter(Lt.exp_week, "big"), Lt.rank_week ? `#${int(Lt.rank_week)} weekly ranking` : "Nexon ranking")}
-            ${tile("Culvert", lastWeek ? counter(lastWeek.culvert) : "—", lastWeek ? `week of ${dshort(lastWeek.week_start)}` + (prevWeek ? ` · ${deltaPct(lastWeek.culvert, prevWeek.culvert)}` : "") : "enter it weekly", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
-            ${tile("Overall rank", Lt.rank_overall ? "#" + counter(Lt.rank_overall) : "—", rankDelta(Lt.rank_overall_change) + " · GMS " + esc((c.region || "").toUpperCase()), "linear-gradient(90deg,#22d3ee,#4ade80)")}
+            ${tile("Culvert", lastWeek ? counter(lastWeek.culvert) : "—", lastWeek ? `week of ${dshort(lastWeek.week_start)}` + (prevWeek ? ` · ${deltaPct(lastWeek.culvert, prevWeek.culvert)}` : "") : "enter it weekly")}
+            ${tile("Legion", Lt.legion_level ? counter(Lt.legion_level) : "—", Lt.raid_power ? "raid power " + big(Lt.raid_power) : "")}
+          </div>
+          <div class="tiles-group"><span class="eyebrow" style="color:var(--cyan)">Rankings</span></div>
+          <div class="tiles">
+            ${tile("Overall rank", Lt.rank_overall ? "#" + counter(Lt.rank_overall) : "—", rankDelta(Lt.rank_overall_change) + " · GMS " + region, "linear-gradient(90deg,#22d3ee,#4ade80)")}
             ${tile("World rank", Lt.rank_world ? "#" + counter(Lt.rank_world) : "—", rankDelta(Lt.rank_world_change) + " · " + esc(c.world_name || ""), "linear-gradient(90deg,#22d3ee,#4ade80)")}
-            ${tile("Class rank", Lt.rank_job ? "#" + counter(Lt.rank_job) : "—", esc(c.job || ""), "linear-gradient(90deg,#22d3ee,#4ade80)")}
-            ${tile("Legion", Lt.legion_level ? counter(Lt.legion_level) : "—", Lt.raid_power ? "raid power " + big(Lt.raid_power) : "", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+            ${tile(`Class · GMS ${region}`, Lt.rank_job ? "#" + counter(Lt.rank_job) : "—", rankDelta(Lt.rank_job_change) + " · " + esc(c.job || ""), "linear-gradient(90deg,#22d3ee,#4ade80)")}
+            ${tile(`Class · ${c.world_scope || "world"}`, Lt.rank_job_world ? "#" + counter(Lt.rank_job_world) : "—",
+                Lt.rank_job_world ? rankDelta(Lt.rank_job_world_change) + " · " + esc(c.job || "") : "from the next snapshot", "linear-gradient(90deg,#22d3ee,#4ade80)")}
           </div>
         </section>
       </div>
@@ -345,11 +344,9 @@
 
       <section class="card section reveal" style="--i:6">
         <h2>Rankings</h2>
-        <p class="hint">Higher is better. Separate scales: each leaderboard has its own population.</p>
-        <div class="grid g-3">
-          ${mini("Overall GMS " + (c.region || "").toUpperCase(), Lt.rank_overall, "ch-r1")}
-          ${mini("World " + (c.world_name || ""), Lt.rank_world, "ch-r2")}
-          ${mini("Class " + (c.job || ""), Lt.rank_job, "ch-r3")}
+        <p class="hint">Higher is better (separate scales: each leaderboard has its own population) · with the 2 characters ranked just above and below you</p>
+        <div class="grid g-2 rankings">
+          ${RANKINGS(c).map((r) => rankingBlock(c, r)).join("")}
         </div>
       </section>
 
@@ -366,17 +363,20 @@
         </section>
       </div>
 
-      <div class="grid g-2 section">
-        <section class="card reveal" style="--i:9">
-          <h2>Goals</h2>
-          <p class="hint">Projected at the reference pace (${esc(pace.basis || "—")})</p>
-          <div class="tbl-wrap"><table>
-            <thead><tr><th>Goal</th><th>EXP left</th><th>Time</th><th>Estimated date</th></tr></thead>
-            <tbody>${c.eta.milestones.map((m) => `<tr><td><b>Lv ${m.target}</b></td><td class="num">${big(m.exp_left)}</td>
-              <td class="num">${m.reached ? "reached" : days(m.days)}</td><td class="num">${m.date ? date(m.date) : "—"}</td></tr>`).join("")}</tbody>
+      ${goalsCard(c)}
+
+      <div class="grid g-21 section">
+        <section class="card reveal" style="--i:11">
+          <div class="row-actions"><div><h2>History</h2><p class="hint" style="margin:0">${plural(h.length, "snapshot")} since ${date(c.first_seen)}</p></div>
+            <button class="btn" id="csv">Download CSV</button></div>
+          <div class="tbl-wrap tbl-scroll"><table>
+            <thead><tr><th>Date</th><th>Level</th><th>EXP %</th><th>EXP gained</th><th>Overall</th><th>World</th><th>Class</th><th>Class · ${esc(c.world_scope || "world")}</th><th>Legion</th></tr></thead>
+            <tbody>${[...h].reverse().map((r) => `<tr><td>${date(r.d)}</td><td class="num">${r.lvl}</td><td class="num">${r.pct === null ? "—" : nf2.format(r.pct)}</td>
+              <td class="num">${big(r.gained)}</td><td class="num">${int(r.r_overall)}</td><td class="num">${int(r.r_world)}</td>
+              <td class="num">${int(r.r_job)}</td><td class="num">${int(r.r_job_world)}</td><td class="num">${int(r.legion)}</td></tr>`).join("")}</tbody>
           </table></div>
         </section>
-        <section class="card reveal" style="--i:10">
+        <section class="card reveal" style="--i:12">
           <h2>Level-ups</h2>
           <p class="hint">First day each level appears in the snapshots</p>
           ${c.level_ups.length ? `<ul class="timeline">${[...c.level_ups].reverse().map((u, i, arr) => {
@@ -385,18 +385,7 @@
             return `<li><span><span class="lv">Lv ${u.level}</span>${span !== null ? `<span class="gap">${span} days</span>` : ""}</span><span>${date(u.date)}</span></li>`;
           }).join("")}</ul>` : `<p class="empty">The first level-up will show up here.</p>`}
         </section>
-      </div>
-
-      <section class="card section reveal" style="--i:11">
-        <div class="row-actions"><div><h2>History</h2><p class="hint" style="margin:0">${plural(h.length, "snapshot")} since ${date(c.first_seen)}</p></div>
-          <button class="btn" id="csv">Download CSV</button></div>
-        <div class="tbl-wrap tbl-scroll"><table>
-          <thead><tr><th>Date</th><th>Level</th><th>EXP %</th><th>EXP gained</th><th>EXP / day</th><th>Overall</th><th>World</th><th>Class</th><th>Legion</th><th>Achiev.</th></tr></thead>
-          <tbody>${[...h].reverse().map((r) => `<tr><td>${date(r.d)}</td><td class="num">${r.lvl}</td><td class="num">${r.pct === null ? "—" : nf2.format(r.pct)}</td>
-            <td class="num">${big(r.gained)}</td><td class="num">${big(r.per_day)}</td><td class="num">${int(r.r_overall)}</td>
-            <td class="num">${int(r.r_world)}</td><td class="num">${int(r.r_job)}</td><td class="num">${int(r.legion)}</td><td class="num">${int(r.ach)}</td></tr>`).join("")}</tbody>
-        </table></div>
-      </section>`;
+      </div>`;
 
     bindRoster(view);
     document.getElementById("csv").addEventListener("click", () => downloadCsv(c));
@@ -415,7 +404,7 @@
       line("7-day average", css("--maple-2"), h.map((r, i) => ({ x: r.d, y: roll[i] })), { pointRadius: 0 }),
     ] }, options: (() => { const o = baseOptions({ yFmt: big }); o.scales.x.offset = true; return o; })() });
 
-    [["r_overall", "ch-r1"], ["r_world", "ch-r2"], ["r_job", "ch-r3"]].forEach(([k, id]) =>
+    RANKINGS(c).forEach(({ key: k, id }) =>
       mount(id, { type: "line", data: { datasets: [line("Rank", color, pts(k), { fill: "end", backgroundColor: gradientFill(color) })] },
         options: (() => {
           const o = baseOptions({ yReverse: true, yFmt: (v) => "#" + int(v) });
@@ -438,6 +427,194 @@
       options: baseOptions({ yFmt: big }) });
 
     mountBenchmark(c, color);
+    mountGoals(c);
+    watchRoster(view);
+  }
+
+  // ------------------------------------------------------------------ editable goals
+  /** "4.5T", "4,5 t", "800B", "1.2e12", "4 500 000 000 000" -> number (EXP). */
+  function parseExp(text) {
+    let s = String(text).trim().toLowerCase().replace(/[\s_']/g, "");
+    if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, "");
+    s = s.replace(",", ".");
+    const m = s.match(/^(\d+(?:\.\d+)?(?:e\d+)?)([kmbtq]?)$/);
+    if (!m) return null;
+    const v = parseFloat(m[1]) * ({ "": 1, k: 1e3, m: 1e6, b: 1e9, t: 1e12, q: 1e15 })[m[2]];
+    return Number.isFinite(v) && v > 0 ? v : null;
+  }
+  const goalsKey = (c) => `mt-goals:${state.source}:${c.name}`;
+  function loadGoals(c) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(goalsKey(c)));
+      if (Array.isArray(saved) && saved.length) return saved;
+    } catch (_) { /* storage blocked or corrupt */ }
+    return c.eta.milestones.filter((m) => !m.reached).map((m) => ({ lv: m.target, daily: null }));
+  }
+  function saveGoals(c, rows) {
+    try { localStorage.setItem(goalsKey(c), JSON.stringify(rows)); } catch (_) { /* per-viewer convenience only */ }
+  }
+
+  function goalsCard(c) {
+    return `<section class="card section reveal" style="--i:9">
+      <div class="card-head"><div><h2>Goals & projections</h2>
+        <p class="hint">Every cell is editable: change the goal, the daily EXP, the time or the date — the others follow.
+          Daily EXP defaults to your pace (${esc(c.pace.basis || "—")}) and accepts <code>4.5T</code>, <code>800B</code>…</p></div>
+        <div class="goal-actions"><button class="btn" id="goal-add">+ Add projection</button><button class="btn" id="goal-reset">Reset</button></div></div>
+      <div class="tbl-wrap"><table class="goals">
+        <thead><tr><th>Goal</th><th>EXP left</th><th>Daily EXP</th><th>Time (days)</th><th>Estimated date</th><th></th></tr></thead>
+        <tbody id="goals-body"></tbody>
+      </table></div>
+    </section>`;
+  }
+
+  function mountGoals(c) {
+    const body = document.getElementById("goals-body");
+    if (!body) return;
+    const Lt = c.latest, cum = state.data.exp_to_reach, pace = c.pace.reference;
+    if (!cum) {      // data exported by an older version: editing needs the EXP table, shipped from the next snapshot
+      body.innerHTML = `<tr><td colspan="6" class="empty">Editable projections appear after the next daily snapshot.</td></tr>`;
+      return;
+    }
+    const base = new Date(Lt.snapshot_date + "T00:00:00Z");
+    const current = (cum[Lt.level] ?? 0) + (Lt.exp || 0);
+    const left = (lv) => Math.max(0, (cum[lv] ?? 0) - current);
+    const iso = (d) => d.toISOString().slice(0, 10);
+    let rows = loadGoals(c);
+
+    function draw() {
+      body.innerHTML = rows.map((g, i) => {
+        const need = left(g.lv), rate = g.daily ?? pace, reached = g.lv <= Lt.level || need === 0;
+        const d = !reached && rate > 0 ? need / rate : null;
+        const when = d !== null && d < 365 * 200 ? iso(new Date(base.getTime() + Math.round(d) * 864e5)) : "";
+        const ratio = g.daily && pace ? g.daily / pace : null;
+        return `<tr data-i="${i}">
+          <td><span class="lv-prefix">Lv</span><input class="gi gi-lv num" type="number" min="${Lt.level + 1}" max="300" value="${g.lv}" aria-label="Goal level"></td>
+          <td class="num">${reached ? "reached" : big(need)}</td>
+          <td><input class="gi gi-daily num" type="text" inputmode="decimal" value="${rate ? big(rate).replace(/\s/g, "") : ""}" placeholder="e.g. 4.5T" aria-label="Daily EXP" ${reached ? "disabled" : ""}>
+            ${g.daily === null ? `<span class="pill-auto" title="Your current pace">auto</span>`
+              : `<button class="pill-auto custom" data-auto title="Back to your pace">×${nf1.format(ratio)} ↺</button>`}</td>
+          <td><input class="gi gi-days num" type="number" min="1" step="1" value="${d === null ? "" : Math.max(1, Math.round(d))}" aria-label="Days" ${reached ? "disabled" : ""}></td>
+          <td><input class="gi gi-date" type="date" min="${iso(new Date(base.getTime() + 864e5))}" value="${when}" aria-label="Estimated date" ${reached ? "disabled" : ""}></td>
+          <td><button class="icon-x" data-del title="Remove" aria-label="Remove projection">×</button></td>
+        </tr>`;
+      }).join("") || `<tr><td colspan="6" class="empty">No projection — add one.</td></tr>`;
+    }
+    function commit() { saveGoals(c, rows); draw(); }
+
+    body.addEventListener("change", (e) => {
+      const tr = e.target.closest("tr[data-i]");
+      if (!tr) return;
+      const g = rows[+tr.dataset.i], need = left(g.lv);
+      if (e.target.classList.contains("gi-lv")) {
+        g.lv = Math.min(300, Math.max(Lt.level + 1, Math.round(+e.target.value) || g.lv));
+      } else if (e.target.classList.contains("gi-daily")) {
+        const v = parseExp(e.target.value);
+        if (v) g.daily = Math.abs(v - (pace || 0)) / (pace || 1) < 1e-9 ? null : v;
+      } else if (e.target.classList.contains("gi-days")) {
+        const dd = +e.target.value;
+        if (dd > 0 && need > 0) g.daily = need / dd;
+      } else if (e.target.classList.contains("gi-date") && e.target.value) {
+        const dd = (new Date(e.target.value + "T00:00:00Z") - base) / 864e5;
+        if (dd > 0 && need > 0) g.daily = need / dd;
+      }
+      commit();
+    });
+    body.addEventListener("click", (e) => {
+      const tr = e.target.closest("tr[data-i]");
+      if (!tr) return;
+      if (e.target.closest("[data-del]")) rows.splice(+tr.dataset.i, 1);
+      else if (e.target.closest("[data-auto]")) rows[+tr.dataset.i].daily = null;
+      else return;
+      commit();
+    });
+    document.getElementById("goal-add").addEventListener("click", () => {
+      const last = rows.length ? rows[rows.length - 1].lv : Lt.level;
+      rows.push({ lv: Math.min(300, last + 1), daily: null });
+      commit();
+    });
+    document.getElementById("goal-reset").addEventListener("click", () => {
+      try { localStorage.removeItem(goalsKey(c)); } catch (_) {}
+      rows = loadGoals(c);
+      draw();
+    });
+    draw();
+  }
+
+  // ------------------------------------------------------------------ pinned selector (mini bar)
+  let rosterObserver = null;
+  const pinIcon = `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M10.6 1.2l4.2 4.2-1.4 1.4-.7-.7-2.5 2.5.3 3.2-1.4 1.4-2.6-2.6-3.3 3.3-1-1 3.3-3.3L2.9 7l1.4-1.4 3.2.3L10 3.4l-.7-.7z"/></svg>`;
+  function pinButton() {
+    return `<button class="pin-btn" data-pin aria-pressed="${state.pinned}" title="Keep the character selector visible while scrolling">
+      ${pinIcon}<span>${state.pinned ? "Pinned" : "Pin"}</span></button>`;
+  }
+  function miniRoster() {
+    let el = document.getElementById("mini-roster");
+    if (!el) {
+      el = Object.assign(document.createElement("div"), { id: "mini-roster", className: "mini-roster" });
+      el.setAttribute("aria-label", "Characters (pinned)");
+      document.body.appendChild(el);
+      el.addEventListener("click", (e) => {
+        const chip = e.target.closest("[data-c]");
+        if (chip) { state.active = chip.dataset.c; setUrl(); render(); }
+        if (e.target.closest("[data-pin]")) togglePin();
+      });
+    }
+    return el;
+  }
+  function togglePin() {
+    state.pinned = !state.pinned;
+    try { localStorage.setItem("mt-pinned", state.pinned ? "1" : "0"); } catch (_) {}
+    document.querySelectorAll("[data-pin]").forEach((b) => {
+      b.setAttribute("aria-pressed", state.pinned);
+      b.querySelector("span").textContent = state.pinned ? "Pinned" : "Pin";
+    });
+    if (!state.pinned) miniRoster().classList.remove("show");
+    else watchRoster(document.getElementById("view"));
+  }
+  function watchRoster(view) {
+    if (rosterObserver) rosterObserver.disconnect();
+    const bar = miniRoster(), target = view.querySelector(".roster");
+    bar.classList.remove("show");
+    if (!target || state.view !== "characters") return;
+    bar.innerHTML = `<div class="mini-roster-inner">${state.data.characters.map((c) => `
+      <button class="mini-chip ${c.name === state.active ? "on" : ""}" style="--c:${colorOf(c._i)}" data-c="${esc(c.name)}">
+        <span class="face">${sprite(c, "sprite", false)}</span>${esc(c.name)} <small>Lv ${c.latest.level}</small></button>`).join("")}
+      ${pinButton()}</div>`;
+    const topH = document.querySelector(".topbar").offsetHeight;
+    rosterObserver = new IntersectionObserver(([e]) => {
+      bar.classList.toggle("show", state.pinned && !e.isIntersecting && e.boundingClientRect.top < topH);
+    }, { rootMargin: `-${topH}px 0px 0px 0px` });
+    rosterObserver.observe(target);
+  }
+
+  // ------------------------------------------------------------------ rankings with neighbours
+  const RANKINGS = (c) => {
+    const reg = "GMS " + (c.region || "").toUpperCase();
+    return [
+      { board: "overall", key: "r_overall", id: "ch-r1", title: "Overall", scope: reg, rank: "rank_overall", change: "rank_overall_change" },
+      { board: "world", key: "r_world", id: "ch-r2", title: "World", scope: c.world_name || "", rank: "rank_world", change: "rank_world_change" },
+      { board: "job", key: "r_job", id: "ch-r3", title: c.job || "Class", scope: reg, rank: "rank_job", change: "rank_job_change" },
+      { board: "job_world", key: "r_job_world", id: "ch-r4", title: c.job || "Class", scope: c.world_scope || "world", rank: "rank_job_world", change: "rank_job_world_change" },
+    ];
+  };
+
+  function rankingBlock(c, r) {
+    const Lt = c.latest, value = Lt[r.rank], rows = (c.neighbours || {})[r.board] || [];
+    const stale = rows.length && rows[0].date !== Lt.snapshot_date ? ` <span class="muted">(${dshort(rows[0].date)})</span>` : "";
+    const list = rows.length ? `<ol class="nb-list">${rows.map((n) => `
+        <li class="${n.me ? "me" : ""}"><span class="nb-rank num">#${int(n.rank)}</span>
+          <span class="nb-name">${esc(n.name)}</span>
+          <span class="nb-lvl num">Lv ${n.level}${n.pct === null ? "" : ` · ${nf1.format(n.pct)}%`}</span>
+          <span class="nb-gap num">${n.me ? "you" : n.gap === null ? "" : n.gap >= 0
+            ? `<span class="down">+${big(n.gap)}</span>` : `<span class="up">−${big(-n.gap)}</span>`}</span></li>`).join("")}</ol>`
+      : `<p class="empty" style="padding:14px 0">Neighbours appear with the next daily snapshot.</p>`;
+    return `<div class="ranking">
+      <div class="mini-title"><span><b class="rk-title">${esc(r.title)}</b> · ${esc(r.scope)}</span>
+        <span class="rk-value"><b class="num">${value ? "#" + int(value) : "—"}</b> <small>${value ? rankDelta(Lt[r.change]) : ""}</small></span></div>
+      <div class="chart sm"><canvas id="${r.id}"></canvas></div>
+      <div class="nb-head"><span>Around you${stale}</span><span>EXP gap</span></div>
+      ${list}
+    </div>`;
   }
 
   // ------------------------------------------------------------------ project 1: class benchmark
@@ -494,9 +671,10 @@
   }
 
   function downloadCsv(c) {
-    const cols = ["d", "lvl", "pct", "lvl_dec", "total", "gained", "per_day", "r_overall", "r_world", "r_job", "legion", "raid", "ach", "fame", "exp_week"];
-    const head = ["date", "level", "exp_pct", "decimal_level", "total_exp", "exp_gained", "exp_per_day", "overall_rank", "world_rank", "class_rank", "legion", "raid_power", "achievement", "fame", "exp_week"];
-    const rows = [head.join(","), ...c.history.map((r) => cols.map((k) => r[k] ?? "").join(","))];
+    const cols = ["d", "lvl", "pct", "lvl_dec", "total", "gained", "per_day", "r_overall", "r_world", "r_job", "r_job_world", "legion", "raid", "ach", "fame", "exp_week"];
+    const head = ["date", "level", "exp_pct", "decimal_level", "total_exp", "exp_gained", "exp_per_day", "overall_rank", "world_rank", "class_rank", "class_rank_in_world", "legion", "raid_power", "achievement", "fame", "exp_week"];
+    const rows = [`# ${state.data.copyright || "© 2026 TonyWeng25 — Maple Tracker"}`, head.join(","),
+      ...c.history.map((r) => cols.map((k) => r[k] ?? "").join(","))];
     const a = Object.assign(document.createElement("a"), {
       href: URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" })), download: `${c.name}_history.csv`,
     });
@@ -681,6 +859,10 @@
     const user = location.hostname.split(".")[0], repo = location.pathname.split("/").filter(Boolean)[0] || "";
     document.getElementById("repo-link").href = `https://github.com/${user}/${repo}`;
   }
+  const setTopbarHeight = () => document.documentElement.style.setProperty(
+    "--topbar-h", document.querySelector(".topbar").offsetHeight + "px");
+  setTopbarHeight();
+  addEventListener("resize", () => { setTopbarHeight(); if (state.view === "characters") watchRoster(document.getElementById("view")); });
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => render());
   load();
 })();

@@ -1,3 +1,4 @@
+# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """SQLite storage: schema, upserts and analysis views."""
 
 from __future__ import annotations
@@ -41,6 +42,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
     rank_world_change    INTEGER,
     rank_job             INTEGER,                -- region, same class
     rank_job_change      INTEGER,
+    rank_job_world       INTEGER,                -- same class, same world (EU) / world type (NA)
+    rank_job_world_change INTEGER,
     exp_week             INTEGER,                -- EXP gained this ranking week (Nexon)
     rank_week            INTEGER,
     exp_month            INTEGER,                -- EXP gained this ranking month (Nexon)
@@ -54,6 +57,22 @@ CREATE TABLE IF NOT EXISTS snapshots (
     fame                 INTEGER,
     rank_fame            INTEGER,
     PRIMARY KEY (character, snapshot_date)
+);
+
+-- Leaderboard neighbours: the 2 characters above and below each tracked character,
+-- on each of its 4 leaderboards, captured every day
+CREATE TABLE IF NOT EXISTS rank_neighbors (
+    snapshot_date  TEXT NOT NULL,
+    character      TEXT NOT NULL,
+    board          TEXT NOT NULL,          -- overall | world | job | job_world
+    rank           INTEGER NOT NULL,
+    name           TEXT,
+    level          INTEGER,
+    exp            INTEGER,
+    total_exp      INTEGER,
+    job            TEXT,
+    world_id       INTEGER,
+    PRIMARY KEY (snapshot_date, character, board, rank)
 );
 
 -- Data no public source exposes: entered by hand (CLI, notebook or GitHub form)
@@ -138,7 +157,8 @@ FROM snapshots GROUP BY character, level;
 SNAPSHOT_COLS = [
     "character", "snapshot_date", "fetched_at", "level", "exp", "exp_pct", "total_exp",
     "job", "world_id", "rank_overall", "rank_overall_change", "rank_world",
-    "rank_world_change", "rank_job", "rank_job_change", "exp_week", "rank_week",
+    "rank_world_change", "rank_job", "rank_job_change", "rank_job_world", "rank_job_world_change",
+    "exp_week", "rank_week",
     "exp_month", "rank_month", "legion_level", "raid_power", "rank_legion",
     "achievement_score", "achievement_tier", "rank_achievement", "fame", "rank_fame",
 ]
@@ -155,7 +175,11 @@ def connect(path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
 
 
 def _migrate(conn) -> None:
-    """Drop columns of removed features from databases created by older versions."""
+    """Bring databases created by older versions up to the current schema."""
+    snap_cols = {r[1] for r in conn.execute("PRAGMA table_info(snapshots)")}
+    for col in ("rank_job_world", "rank_job_world_change"):     # added Dec 2026
+        if col not in snap_cols:
+            conn.execute(f"ALTER TABLE snapshots ADD COLUMN {col} INTEGER")
     cols = {r[1] for r in conn.execute("PRAGMA table_info(weekly_manual)")}
     if "flag_race" in cols:                        # Flag Race tracking removed (Dec 2026)
         conn.execute("ALTER TABLE weekly_manual DROP COLUMN flag_race")
@@ -185,6 +209,16 @@ def upsert_snapshot(conn, row: dict) -> None:
     conn.execute(
         f"INSERT OR REPLACE INTO snapshots ({cols}) VALUES ({marks})",
         [row.get(c) for c in SNAPSHOT_COLS],
+    )
+
+
+def replace_neighbours(conn, day: str, character: str, rows: list[dict]) -> None:
+    """Store today's leaderboard neighbours of a character (replacing a same-day re-run)."""
+    conn.execute("DELETE FROM rank_neighbors WHERE snapshot_date=? AND character=?", (day, character))
+    conn.executemany(
+        "INSERT OR REPLACE INTO rank_neighbors VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [(day, character, r["board"], r["rank"], r["name"], r["level"], r["exp"], r["total_exp"],
+          r.get("job"), r.get("world_id")) for r in rows],
     )
 
 

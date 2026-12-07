@@ -1,3 +1,4 @@
+# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Community data: class peers (benchmark) and GMS demographics.
 
 Both rely on the fact that the ranking API returns any 10-rank slice in one request
@@ -7,13 +8,20 @@ Both rely on the fact that the ranking API returns any 10-rank slice in one requ
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from . import db, levels
+from . import levels
 from .nexon import FINAL_JOBS, PAGE_SIZE, REGION_WORLDS, NexonClient, NexonError, world_name
 
 log = logging.getLogger("tracker")
 THRESHOLDS = (300, 290, 280, 270, 260)     # descending: each search narrows the next one
+MAX_CONSECUTIVE_FAILURES = 3                # 3 boards in a row refused = we are being blocked: stop
+
+
+def demographics_week(today: date) -> date:
+    """Snapshots are filed under the Thursday of their week (the scheduled run day), so any re-run
+    later in the week resumes the same snapshot instead of starting a new, partial one."""
+    return today - timedelta(days=(today.weekday() - 3) % 7)
 
 
 # --------------------------------------------------------------------- project 1: peers
@@ -119,10 +127,18 @@ def threshold_counts(board: _Board) -> dict:
     return out
 
 
-def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs=None) -> int:
-    """Weekly snapshot: Lv 260/270/280/290/300 counts per class and per world of the region."""
-    day = day or datetime.now(timezone.utc).date().isoformat()
-    rows = 0
+class Blocked(NexonError):
+    pass
+
+
+def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs=None) -> tuple[int, int]:
+    """Weekly snapshot: Lv 260/270/280/290/300 counts per class and per world of the region.
+
+    Returns (boards stored this run, boards still missing). Raises Blocked after
+    MAX_CONSECUTIVE_FAILURES refused boards in a row, keeping what was stored so far.
+    """
+    day = day or demographics_week(datetime.now(timezone.utc).date()).isoformat()
+    rows, failures, missing = 0, 0, 0
     targets = [("job", j, dict(id=j, reboot_index=0)) for j in (jobs or FINAL_JOBS)]
     targets += [("world", world_name(w), dict(id=w)) for w in REGION_WORLDS.get(client.region, [])]
     done = {(r[0], r[1]) for r in conn.execute(
@@ -133,8 +149,15 @@ def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs
         board = _Board(client, scope, **params)
         try:
             c = threshold_counts(board)
+            failures = 0
         except NexonError as exc:
             log.warning("  demographics %s: %s", key, exc)
+            failures += 1
+            missing += 1
+            if failures >= MAX_CONSECUTIVE_FAILURES:
+                conn.commit()
+                raise Blocked(f"{failures} boards refused in a row after {client.calls} calls — "
+                              f"Nexon is rate-limiting this IP; {rows} boards stored, re-run later this week")
             continue
         conn.execute(
             "INSERT OR REPLACE INTO demographics VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -142,10 +165,11 @@ def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs
              c["ge_280"], c["ge_290"], c["ge_300"]),
         )
         rows += 1
+        conn.commit()                              # commit per board: nothing is lost if the job is killed
         log.info("  %-18s total %7s · 260+ %5s · 290+ %4s · 300 %3s (%s calls so far)",
                  key, c["total"], c["ge_260"], c["ge_290"], c["ge_300"], client.calls)
     conn.commit()
-    return rows
+    return rows, missing
 
 
 def tracked_characters(conn) -> list[dict]:

@@ -1,3 +1,4 @@
+# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Run with: python -m pytest -q"""
 
 import json
@@ -138,3 +139,66 @@ def test_demo_database_builds_a_full_dashboard(tmp_path):
     for c in d["characters"]:
         assert len(c["history"]) == 40 and c["benchmark"]["status"] == "ok"
         assert all("flag_race" not in w for w in c["weekly"])
+
+
+def test_late_scheduled_run_is_filed_under_previous_day():
+    from tracker.collector import snapshot_day
+    assert str(snapshot_day(datetime(2026, 12, 7, 23, 55, tzinfo=timezone.utc))) == "2026-12-07"
+    assert str(snapshot_day(datetime(2026, 12, 8, 0, 50, tzinfo=timezone.utc))) == "2026-12-07"
+    assert str(snapshot_day(datetime(2026, 12, 8, 3, 0, tzinfo=timezone.utc))) == "2026-12-08"
+
+
+def test_class_rank_in_world_is_collected():
+    raw = json.loads(FIXTURE.read_text())["responses"]["Saffronyx"]
+    s = collector.build_snapshot("Saffronyx", raw, datetime(2026, 12, 4, 18, tzinfo=timezone.utc))
+    assert (s["rank_job"], s["rank_job_world"]) == (38, 24)
+
+
+def test_neighbours_keep_two_above_and_below():
+    from tracker.collector import fetch_neighbours
+
+    class FakeClient:
+        def __init__(self): self.calls = []
+        def slice(self, board, start, **kw):
+            self.calls.append((board, start, kw))
+            return 9999, [{"rank": r, "characterName": f"c{r}", "level": 290, "exp": 1_000 * r,
+                           "jobName": "Night Lord", "worldID": 46} for r in range(start, start + 10)]
+
+    c = FakeClient()
+    snap = {"rank_overall": 390, "rank_world": 266, "rank_job": 2, "rank_job_world": 24,
+            "world_id": 46, "job": "Night Lord"}
+    rows = fetch_neighbours(c, snap)
+    by = {}
+    for r in rows:
+        by.setdefault(r["board"], []).append(r["rank"])
+    assert by == {"overall": [388, 389, 390, 391, 392], "world": [264, 265, 266, 267, 268],
+                  "job": [1, 2, 3, 4], "job_world": [22, 23, 24, 25, 26]}
+    assert ("job", 22, {"id": "Night Lord", "reboot_index": 1}) in c.calls      # Solis = Heroic
+
+
+def test_demographics_stop_when_blocked(tmp_path):
+    import pytest
+    from tracker import insights
+    from tracker.nexon import NexonError
+
+    class Refusing:
+        region, calls = "eu", 0
+        def slice(self, *a, **k):
+            Refusing.calls += 1
+            raise NexonError("HTTP 403")
+
+    conn = db.connect(tmp_path / "t.db")
+    with pytest.raises(insights.Blocked):
+        insights.collect_demographics(Refusing(), conn, day="2026-12-10")
+    assert Refusing.calls == insights.MAX_CONSECUTIVE_FAILURES      # gave up after 3 boards, not 56
+
+
+def test_old_snapshots_table_gets_new_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE snapshots (character TEXT NOT NULL, snapshot_date TEXT NOT NULL, "
+                "fetched_at TEXT NOT NULL, level INTEGER, PRIMARY KEY (character, snapshot_date))")
+    old.commit(); old.close()
+    cols = {r[1] for r in db.connect(path).execute("PRAGMA table_info(snapshots)")}
+    assert {"rank_job_world", "rank_job_world_change"} <= cols

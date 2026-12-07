@@ -1,13 +1,26 @@
-# 🍁 Maple Tracker — MapleStory GMS progression tracker
+<p align="center"><img src="docs/assets/icon.svg" width="88" alt="Maple Tracker icon"></p>
 
-Automatic daily tracking of **MapleStory GMS (EU/NA)** characters: history stored in **SQLite**,
-analysed in **Jupyter notebooks**, and shown on an interactive **web dashboard** (GitHub Pages) and an **Excel workbook**.
-On top of personal progression, it answers two community questions: *how fast do I level compared with
-players of my class?* and *who plays what at endgame?*
+<h1 align="center">Maple Tracker</h1>
 
-![Python](https://img.shields.io/badge/Python-3.11+-3776AB) ![SQLite](https://img.shields.io/badge/SQLite-window%20functions-003B57) ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-daily%20%26%20weekly-2088FF) ![Chart.js](https://img.shields.io/badge/Chart.js-dashboard-FF6384)
+<p align="center">
+  MapleStory GMS progression tracker — daily snapshots, SQLite history, Jupyter analysis and an interactive dashboard.<br>
+  <sub>© 2026 TonyWeng25 · All rights reserved · see <a href="LICENSE">LICENSE</a></sub>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.11+-3776AB" alt="Python">
+  <img src="https://img.shields.io/badge/SQLite-window%20functions-003B57" alt="SQLite">
+  <img src="https://img.shields.io/badge/GitHub%20Actions-daily%20%26%20weekly-2088FF" alt="GitHub Actions">
+  <img src="https://img.shields.io/badge/Chart.js-dashboard-FF6384" alt="Chart.js">
+  <img src="https://img.shields.io/badge/license-All%20rights%20reserved-lightgrey" alt="License">
+</p>
 
 ---
+
+Automatic daily tracking of **MapleStory GMS (EU/NA)** characters: history stored in **SQLite**, analysed in
+**Jupyter notebooks**, and shown on an interactive **web dashboard** (GitHub Pages) and an **Excel workbook**.
+On top of personal progression, it answers two community questions: *how fast do I level compared with players
+of my class?* and *who plays what at endgame?*
 
 ## What is tracked
 
@@ -15,14 +28,25 @@ players of my class?* and *who plays what at endgame?*
 |---|---|---|
 | Level, EXP in level, **EXP %**, lifetime EXP | Nexon overall ranking | daily |
 | **EXP gained / day** (computed), level-up projections | SQL + EXP table | daily |
-| **Overall**, **world** and **class** rank (+ change) | Nexon rankings | daily |
+| Rank **overall**, **in the world**, **in the class** (GMS region) and **in the class within the world** | Nexon rankings | daily |
+| The **2 characters above and below** you on each of those 4 leaderboards | Nexon rankings | daily |
 | EXP gained this week / month | Nexon weekly / monthly ranking | daily |
 | **Legion** level, raid power, rank · **achievement** score · **fame** | Nexon rankings | daily |
 | **Class peers**: the ~100 characters ranked around each of yours | Nexon class ranking | daily |
-| **GMS demographics**: Lv 260/270/280/290/300 counts per class & world | Nexon class & world rankings | weekly |
+| **GMS demographics**: Lv 260/270/280/290/300 counts per class and world | Nexon class & world rankings | weekly |
 | **Culvert score** | ✍️ entered by hand (no public source) | weekly |
 
-## Analysis projects
+## Dashboard
+
+- **Characters** — compact selector (can be **pinned** so it follows you down the page), level & EXP bar,
+  progress and ranking tiles, level / EXP-per-day charts, class benchmark, the 4 rankings with your
+  neighbours, Culvert, Legion, **editable goals** (change the goal level, the daily EXP, the time or the date
+  and the others are recomputed; several projections side by side, saved in your browser), level-ups, history.
+- **Compare** — all characters on the same charts and in one table.
+- **GMS Insights** — endgame population per class and world, with a level-threshold selector.
+- Light / dark theme, phone layout, demo mode with simulated data.
+
+## Analysis notebooks
 
 | Notebook | Question | Methods |
 |---|---|---|
@@ -36,8 +60,8 @@ Notebooks fall back to a clearly labelled **simulated** database until enough re
 
 ```mermaid
 flowchart LR
-    A[Nexon GMS public<br/>ranking API] -->|daily: collect + peers| B[(SQLite<br/>data/maplestory.db)]
-    A -->|weekly: demographics| B
+    A[Nexon GMS public<br/>ranking API] -->|daily 23:55 UTC: snapshot, neighbours, peers| B[(SQLite<br/>data/maplestory.db)]
+    A -->|Thursdays 00:00 UTC: demographics| B
     F[GitHub form / CLI] -->|Culvert| B
     B -->|SQL views| C[python -m tracker export]
     C --> D[docs/data/*.json<br/>→ GitHub Pages dashboard]
@@ -47,20 +71,20 @@ flowchart LR
 
 ```
 maplestory-tracker/
-├── .github/workflows/          ← daily snapshot, weekly GMS insights, weekly entry form, add a character
-├── config/characters.json      ← tracked characters
-├── tracker/                    ← Python package
+├── .github/workflows/          daily snapshot · weekly GMS insights · weekly entry form · add a character
+├── config/characters.json      tracked characters
+├── tracker/                    Python package
 │   ├── nexon.py                ranking API client (rate-limit aware)
-│   ├── collector.py            8 boards → 1 snapshot / character / day
+│   ├── collector.py            9 boards + leaderboard neighbours → 1 snapshot / character / day
 │   ├── insights.py             class peers + GMS demographics (interpolation search)
-│   ├── db.py                   SQLite schema + analysis views
+│   ├── db.py                   SQLite schema, migrations, analysis views
 │   ├── levels.py               EXP table 1→300, %, projections
 │   ├── export.py               dashboard JSON, Excel, CSV
 │   └── demo.py                 simulated history (separate database)
-├── data/                       ← database + exports (committed by the bot)
-├── docs/                       ← the website (GitHub Pages)
-├── notebooks/                  ← 01 → 03
-└── tests/                      ← pytest, real API payloads as fixtures
+├── data/                       database + exports (committed by the bot)
+├── docs/                       the website (GitHub Pages)
+├── notebooks/                  01 → 03
+└── tests/                      pytest, real API payloads as fixtures
 ```
 
 ## Quick start (local)
@@ -68,8 +92,8 @@ maplestory-tracker/
 ```bash
 pip install -r requirements-notebooks.txt     # or requirements.txt for collection only
 
-python -m tracker update                      # today's snapshot + class peers + exports
-python -m tracker demographics                # weekly GMS counts (~45 min, resumable)
+python -m tracker update                      # today's snapshot + neighbours + class peers + exports
+python -m tracker demographics                # weekly GMS counts (~45 min, resumable within the week)
 python -m tracker weekly -c Saffronyx --culvert 61500
 python -m tracker add-character MyAlt --region eu --label Mule
 python -m tracker demo                        # simulated data to try the dashboard
@@ -80,32 +104,48 @@ python -m pytest -q
 
 ## Run it on GitHub (fully automatic)
 
-1. **Make sure the `.github` folder is in the repository** (see *Troubleshooting* below).
-2. **Settings → Actions → General → Workflow permissions**: tick *Read and write permissions*.
+### One-time setup
+
+1. Make sure the **`.github` folder** is in the repository (see [Troubleshooting](#troubleshooting)).
+2. **Settings → Actions → General → Workflow permissions**: select *Read and write permissions*.
 3. **Settings → Pages**: *Deploy from a branch*, branch `main`, folder **`/docs`**.
-4. **Actions → Daily snapshot → Run workflow** for the first run; it then runs every day at 00:00 UTC.
-5. **Actions → Weekly GMS insights → Run workflow** once to fill the GMS Insights tab (then every Thursday at 00:00 UTC).
+4. **Actions → Daily snapshot → Run workflow** to take the first snapshot.
+5. **Actions → Weekly GMS insights → Run workflow** once to fill the GMS Insights tab.
+6. Open the site at `https://<your-user>.github.io/maplestory-tracker/`.
 
-GitHub runs scheduled workflows on a best-effort basis: at busy times such as 00:00 UTC a run can start
-a few minutes (rarely up to an hour) late. The two schedules share one data lock, so on Thursdays the weekly job
-simply waits for the daily snapshot to finish.
-6. The site lives at `https://<user>.github.io/maplestory-tracker/`.
+### Schedules
 
-**Weekly Culvert score**: *Actions → Weekly entry → Run workflow* (works from the GitHub mobile app).
-**New character**: *Actions → Add a character → Run workflow* — the name is checked against the rankings first.
+| Workflow | When | What it does |
+|---|---|---|
+| Daily snapshot | every day, **23:55 UTC** | 9 leaderboards + neighbours + class peers for every character, then exports |
+| Weekly GMS insights | **Thursdays, 00:00 UTC** | class & world demographics (~45 min) |
+
+GitHub starts scheduled runs on a best-effort basis and can be late by a few minutes (rarely up to an hour)
+at busy times. A daily run that starts between 00:00 and 03:00 UTC is still filed under the previous day,
+so a late start never leaves a gap. The two workflows share one data lock: on Thursdays the weekly job waits
+for the daily snapshot to finish. Demographics are filed under the week's Thursday, so if Nexon rate-limits
+a run, *Run workflow* again later in the week and it only collects what is missing.
+
+### Day-to-day
+
+| Task | How |
+|---|---|
+| Enter the weekly **Culvert score** | *Actions → Weekly entry → Run workflow* (works from the GitHub mobile app) |
+| Track a **new character** | *Actions → Add a character → Run workflow* — the name is checked against the rankings first |
+| Stop tracking a character | remove its line from `config/characters.json` |
 
 ## Troubleshooting
 
 **The Actions tab shows no workflow.** GitHub only reads workflows from `.github/workflows/` at the root of the
-repository. Folders starting with a dot are *hidden* on Windows and macOS, so they are silently skipped when you
-drag files onto the GitHub upload page. Fix: show hidden files (Windows Explorer: *View → Show → Hidden items*;
-macOS Finder: `Cmd + Shift + .`) and upload the `.github` folder, or create each file on GitHub with
-*Add file → Create new file* and type the full path, e.g. `.github/workflows/daily.yml`.
-Using `git push` or GitHub Desktop avoids the problem entirely.
+repository. Folders starting with a dot are *hidden* on Windows and macOS, so they are silently skipped when
+you drag files onto the GitHub upload page. Show hidden files (Windows Explorer: *View → Show → Hidden items*;
+macOS Finder: `Cmd + Shift + .`) and upload the `.github` folder, or create/edit each file on GitHub
+(*Add file → Create new file*, typing the full path such as `.github/workflows/daily.yml`).
+`git push` or GitHub Desktop avoid the problem entirely.
 
-**HTTP 403 from Nexon.** The ranking API has a firewall that blocks bursts (observed after ~600 fast parallel calls).
-The collector stays at ~1 call/second and backs off up to 2 minutes on refusal; the demographics job is resumable.
-If you get blocked, wait an hour before retrying.
+**HTTP 403 from Nexon / a red "Weekly GMS insights" run.** The ranking API has a firewall that blocks bursts.
+The collector stays at ~1 call per second, backs off on refusal and stops after 3 refused leaderboards in a row
+(the run then shows red, but everything collected so far is committed). Re-run it a few hours later.
 
 ## Database
 
@@ -113,6 +153,7 @@ If you get blocked, wait an hour before retrying.
 |---|---|---|
 | `characters` | 1 / character | region, world, class, avatar, first/last snapshot |
 | `snapshots` | 1 / character / day | every collected metric (key: character + date) |
+| `rank_neighbors` | 1 / character / board / rank / day | the 2 characters above and below on each leaderboard |
 | `weekly_manual` | 1 / character / week | Culvert score, note (week = Monday) |
 | `class_peers` | 1 / peer / day | the ~100 class-leaderboard neighbours of each character |
 | `demographics` | 1 / class or world / week | ranked characters and Lv 260/270/280/290/300 counts |
@@ -121,14 +162,27 @@ If you get blocked, wait an hour before retrying.
 | `v_latest`, `v_level_ups` | — | latest snapshot, first day of each level |
 
 Lifetime EXP (`total_exp` = EXP needed to reach the level + EXP inside the level) keeps the daily gain exact
-across level-ups and lets the demographics search work on a smooth quantity.
+across level-ups and lets the demographics search work on a smooth quantity. Older databases are migrated
+automatically when the tracker opens them.
 
 ## Sources & limits
 
 - **API**: `https://www.nexon.com/api/maplestory/ranking/v1/no-auth/{eu|na}/{overall|world|job|legion|achievement|fame}` —
-  undocumented, no key, used by the official rankings page (checked 6 Dec 2026). `page_index` is a *start rank*
-  (10 rows per call). It may change without notice: `tests/` and `data/last_run.json` help diagnose.
-- Rankings refresh once a day; a character absent from them (too low, renamed, banned) cannot be tracked.
+  undocumented, no key, used by the official rankings page (checked 7 Dec 2026). `page_index` is a *start rank*
+  (10 rows per call). On the `job` board, `reboot_index=1` / `2` restricts to Heroic / Interactive worlds —
+  in EU that is exactly Solis / Luna. The API may change without notice: `tests/` and `data/last_run.json` help diagnose.
+- A character absent from the rankings (too low, renamed, banned) cannot be tracked.
 - **EXP table**: whackybeanz.com (KMS table; the GMS difference is negligible).
 - **Demo data** (`python -m tracker demo`) lives in `data/demo.db` and is never mixed with real data;
   the dashboard shows a "Demo mode" banner and notebooks stamp "simulated data" on every chart.
+
+## License & attribution
+
+**© 2026 TonyWeng25. All rights reserved.** This repository is public so the dashboard can be viewed and the
+code read as part of a portfolio. It is **not** open source: copying, modifying, redistributing, republishing
+or presenting this work (code, design, texts, analyses) as your own is not permitted without prior written
+permission. See [LICENSE](LICENSE) for the full terms. Questions or reuse requests: open an issue on this repository.
+
+MapleStory is a trademark of NEXON Korea Corporation / NEXON America Inc. Game data and character images
+belong to NEXON and are shown for non-commercial, informational purposes. This is an unofficial fan project,
+not affiliated with or endorsed by NEXON.

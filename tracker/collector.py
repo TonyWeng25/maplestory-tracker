@@ -1,18 +1,33 @@
-"""Builds one daily snapshot per character from the 8 ranking boards."""
+# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+"""Builds one daily snapshot per character from 9 ranking boards, plus its leaderboard neighbours."""
 
 from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import db, levels
-from .nexon import NexonClient, NexonError, world_name
+from .nexon import NexonClient, NexonError, world_name, world_type_index
 
 log = logging.getLogger("tracker")
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config" / "characters.json"
+
+
+LATE_RUN_HOURS = 3     # a scheduled 23:55 run that GitHub starts after midnight still belongs to "yesterday"
+
+
+def snapshot_day(now: datetime) -> date:
+    """Day a snapshot is filed under (UTC).
+
+    The daily job is scheduled at 23:55 UTC, but GitHub can start scheduled runs late (up to ~1 h at
+    busy times). A run between 00:00 and 03:00 UTC is therefore filed under the previous day, so a late
+    start never creates a gap followed by a duplicate.
+    """
+    now = now.astimezone(timezone.utc)
+    return (now - timedelta(days=1)).date() if now.hour < LATE_RUN_HOURS else now.date()
 
 
 def load_config(path: Path = CONFIG) -> list[dict]:
@@ -33,7 +48,7 @@ def build_snapshot(name: str, responses: dict[str, dict | None], now: datetime) 
 
     return {
         "character": base["characterName"],
-        "snapshot_date": now.date().isoformat(),
+        "snapshot_date": snapshot_day(now).isoformat(),
         "fetched_at": now.isoformat(timespec="seconds"),
         "level": level,
         "exp": exp,
@@ -48,6 +63,8 @@ def build_snapshot(name: str, responses: dict[str, dict | None], now: datetime) 
         "rank_world_change": pick("world", "gap"),
         "rank_job": pick("job", "rank"),
         "rank_job_change": pick("job", "gap"),
+        "rank_job_world": pick("job_world", "rank"),
+        "rank_job_world_change": pick("job_world", "gap"),
         "exp_week": pick("weekly", "gap"),
         "rank_week": pick("weekly", "rank"),
         "exp_month": pick("monthly", "gap"),
@@ -73,6 +90,7 @@ def fetch_responses(client: NexonClient, name: str) -> dict[str, dict | None]:
     calls = {
         "world": lambda: client.world(name, wid),
         "job": lambda: client.job(name, job),
+        "job_world": lambda: client.job(name, job, reboot_index=world_type_index(wid)),
         "weekly": lambda: client.overall(name, "weekly"),
         "monthly": lambda: client.overall(name, "monthly"),
         "legion": lambda: client.legion(name, wid),
@@ -85,6 +103,37 @@ def fetch_responses(client: NexonClient, name: str) -> dict[str, dict | None]:
         except NexonError as exc:
             log.warning("  %s: %s", board, exc)
             out[board] = None
+    return out
+
+
+NEIGHBOUR_BOARDS = {
+    # board key: (API board, params builder, rank field in the snapshot)
+    "overall": ("overall", lambda s: {"id": "legendary", "reboot_index": 0}, "rank_overall"),
+    "world": ("world", lambda s: {"id": s["world_id"]}, "rank_world"),
+    "job": ("job", lambda s: {"id": s["job"], "reboot_index": 0}, "rank_job"),
+    "job_world": ("job", lambda s: {"id": s["job"], "reboot_index": world_type_index(s["world_id"])},
+                  "rank_job_world"),
+}
+
+
+def fetch_neighbours(client: NexonClient, snap: dict, around: int = 2) -> list[dict]:
+    """The `around` characters above and below the character on each of its 4 leaderboards (1 call each)."""
+    out = []
+    for key, (board, params, rank_field) in NEIGHBOUR_BOARDS.items():
+        rank = snap.get(rank_field)
+        if not rank or snap.get("world_id") is None or not snap.get("job"):
+            continue
+        try:
+            _, rows = client.slice(board, max(1, int(rank) - around), **params(snap))
+        except NexonError as exc:
+            log.warning("  neighbours %s: %s", key, exc)
+            continue
+        for r in rows:
+            if abs(int(r["rank"]) - int(rank)) <= around:
+                lvl, exp = int(r["level"]), int(r.get("exp") or 0)
+                out.append({"board": key, "rank": int(r["rank"]), "name": r["characterName"], "level": lvl,
+                            "exp": exp, "total_exp": levels.total_exp(lvl, exp), "job": r.get("jobName"),
+                            "world_id": r.get("worldID")})
     return out
 
 
@@ -110,6 +159,8 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = N
                             world_name(snap["world_id"]), snap["job"], snap["img_url"],
                             snap["snapshot_date"])
         db.upsert_snapshot(conn, snap)
+        neighbours = fetch_neighbours(client, snap)
+        db.replace_neighbours(conn, snap["snapshot_date"], snap["character"], neighbours)
         results.append(snap)
         log.info("  ✓ Lv.%s (%s) · %s · %s · rank #%s",
                  snap["level"], "MAX" if snap["exp_pct"] is None else f"{snap['exp_pct']:.2f} %", snap["job"],

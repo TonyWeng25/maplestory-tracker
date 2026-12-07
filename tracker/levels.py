@@ -1,3 +1,4 @@
+# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """EXP table helpers: level <-> cumulative EXP, EXP %, projections."""
 
 from __future__ import annotations

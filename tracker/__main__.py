@@ -1,3 +1,4 @@
+# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Command line: python -m tracker <command>
 
   collect                     fetch today's snapshot for every character in config/characters.json
@@ -54,7 +55,7 @@ def cmd_export(a):
 def cmd_peers(a):
     conn = db.connect(a.db)
     chars = insights.tracked_characters(conn)
-    day = datetime.now(timezone.utc).date().isoformat()
+    day = collector.snapshot_day(datetime.now(timezone.utc)).isoformat()
     for region in sorted({c["region"] for c in chars}):
         client = NexonClient(region=region)
         n = insights.collect_peers(client, conn, [c for c in chars if c["region"] == region], day)
@@ -63,14 +64,22 @@ def cmd_peers(a):
 
 
 def cmd_demographics(a):
+    """Exit code 1 when the snapshot is incomplete, so the run shows as failed in GitHub Actions."""
     conn = db.connect(a.db)
     regions = sorted({c.get("region", "eu") for c in collector.load_config()})
+    complete = True
     for region in regions:
-        client = NexonClient(region=region, delay=1.1, retries=6, backoff=15)
-        logging.info("→ GMS %s demographics", region.upper())
-        insights.collect_demographics(client, conn)
-        logging.info("✓ %s API calls", client.calls)
-    return 0
+        client = NexonClient(region=region, delay=1.1, retries=4, backoff=10)
+        logging.info("→ GMS %s demographics (week of %s)", region.upper(),
+                     insights.demographics_week(datetime.now(timezone.utc).date()))
+        try:
+            stored, missing = insights.collect_demographics(client, conn)
+            logging.info("✓ %s boards stored, %s missing, %s API calls", stored, missing, client.calls)
+            complete &= missing == 0
+        except insights.Blocked as exc:
+            logging.error("✗ %s", exc)
+            complete = False
+    return 0 if complete else 1
 
 
 def cmd_update(a):

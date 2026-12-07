@@ -1,0 +1,33 @@
+Maple Tracker
+Copyright (c) 2026 TonyWeng25 (https://github.com/TonyWeng25). All rights reserved.
+
+This repository and everything it contains — source code, dashboard design and assets (including the
+Maple Tracker icon), documentation, notebooks, analyses and texts (together, the "Work") — are the
+exclusive property of the copyright holder and are protected by copyright law.
+
+1. Permitted use
+   You may view the Work on GitHub and on its published website, and you may fork it on GitHub solely as
+   permitted by the GitHub Terms of Service (for viewing). You may cite short excerpts for review or
+   commentary, provided the source and author are clearly credited with a link to
+   https://github.com/TonyWeng25/maplestory-tracker.
+
+2. Prohibited use (without prior written permission of the copyright holder)
+   - copying, reproducing, modifying, translating or creating derivative works from the Work, in whole or in part;
+   - distributing, publishing, hosting, sublicensing or selling the Work or any part of it;
+   - using the Work, or any part of it, in another project, product, portfolio, course submission or service;
+   - removing or altering copyright notices, attributions or this license;
+   - presenting the Work, or any part of it, as your own.
+
+3. No license granted
+   Nothing in this repository grants any license or right, express or implied, other than those listed in
+   section 1. Requests for permission can be made by opening an issue on the repository.
+
+4. Third-party material
+   MapleStory is a trademark of NEXON Korea Corporation / NEXON America Inc. Game data and character images
+   retrieved from NEXON's public rankings remain the property of NEXON. Third-party libraries (Chart.js,
+   date-fns, Python packages) are used under their own licenses and are not part of the Work.
+   This is an unofficial fan project, not affiliated with or endorsed by NEXON.
+
+5. Disclaimer
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE
+   LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THE WORK.

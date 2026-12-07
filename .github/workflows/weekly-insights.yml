@@ -1,5 +1,7 @@
+# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 # Weekly GMS demographics: counts Lv 260/270/280/290/300 characters per class and per world
-# (~2,200 slow requests, ~45 min). Resumable: if a run stops halfway, the next one fills the gaps.
+# (~2,200 slow requests, ~45 min). Snapshots are filed under the week's Thursday: if a run stops
+# halfway (Nexon rate limit), "Run workflow" again later in the week and it only fills the gaps.
 name: Weekly GMS insights
 
 on:
@@ -27,8 +29,10 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Demographics + export
         run: |
-          python -m tracker demographics
+          status=0
+          python -m tracker demographics || status=$?
           python -m tracker export
+          exit $status            # red run = incomplete snapshot (what was collected is still committed)
       - name: Commit data
         if: always()
         run: |

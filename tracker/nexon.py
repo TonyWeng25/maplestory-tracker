@@ -1,3 +1,4 @@
+# Maple Tracker — © 2026 TonyWeng25. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
 """Client for Nexon's public GMS ranking API (the one behind nexon.com/maplestory/rankings).
 
 Undocumented, no key, no CORS (call it server-side: Python, GitHub Actions).
@@ -21,6 +22,7 @@ Meaning of fields per board:
     overall      monthly      0             monthly rank    EXP gained (month)
     world        <worldID>    -             world rank      rank change
     job          <jobName>    0             class rank      rank change
+    job          <jobName>    1 / 2         class rank in Heroic / Interactive worlds (EU: Solis / Luna)
     legion       <worldID>    -             legion rank     -                   legionLevel, raidPower
     achievement  -            0             achiev. rank    rank change         starSum (score), tierID
     fame         weekly       0             fame rank       -                   exp = fame value
@@ -44,9 +46,33 @@ HEADERS = {
     "Referer": "https://www.nexon.com/maplestory/rankings",
 }
 
+def world_name(world_id: int | None) -> str | None:
+    if world_id is None:
+        return None
+    return WORLDS.get(int(world_id), f"World {world_id}")
+
+
 # Known GMS worlds (worldID -> name). Unknown IDs fall back to "World <id>".
 WORLDS = {1: "Bera", 19: "Scania", 45: "Kronos", 70: "Hyperion", 30: "Luna", 46: "Solis"}
 REGION_WORLDS = {"eu": [30, 46], "na": [1, 19, 45, 70]}
+# World type, as the job board filters it: reboot_index 1 = Heroic worlds, 2 = Interactive worlds.
+# EU has exactly one world of each type, so "class rank in Solis" = class rank among Heroic worlds.
+HEROIC_WORLDS = {45, 46, 70}
+
+
+def world_type_index(world_id: int | None) -> int | None:
+    if world_id is None:
+        return None
+    return 1 if int(world_id) in HEROIC_WORLDS else 2
+
+
+def world_scope_label(region: str, world_id: int | None) -> str | None:
+    """Label of the class-in-world leaderboard: the world itself in EU, the world type in NA."""
+    if world_id is None:
+        return None
+    if region == "eu":
+        return world_name(world_id)
+    return "Heroic worlds" if int(world_id) in HEROIC_WORLDS else "Interactive worlds"
 
 # Final (4th job / main) class names as listed by /ranking/v1/no-auth/jobs.
 # Intermediate job names (Assassin, Hermit, Page...) are left out: no Lv 260+ character has them.
@@ -64,12 +90,6 @@ FINAL_JOBS = [
     "Battle Mage", "Blaster", "Mechanic", "Wild Hunter", "Xenon",
     "Hayato", "Kanna", "Erel Light", "Sia Astelle", "Zero",
 ]
-
-
-def world_name(world_id: int | None) -> str | None:
-    if world_id is None:
-        return None
-    return WORLDS.get(int(world_id), f"World {world_id}")
 
 
 class NexonError(RuntimeError):

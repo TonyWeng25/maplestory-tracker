@@ -1,10 +1,22 @@
 <!doctype html>
+<!--
+  Maple Tracker — © 2026 TonyWeng25. All rights reserved.
+  Source: https://github.com/TonyWeng25/maplestory-tracker — see LICENSE. Reuse or redistribution of this
+  code, design or text without written permission is prohibited.
+  MapleStory is a trademark of NEXON. Game data and character images © NEXON. Unofficial fan project.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Maple Tracker</title>
   <meta name="description" content="MapleStory GMS character progression: level, EXP, rankings, Legion, Culvert, class benchmark and server demographics.">
+  <meta name="author" content="TonyWeng25">
+  <meta name="copyright" content="© 2026 TonyWeng25. All rights reserved.">
+  <meta name="theme-color" content="#0b0918">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/icon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -16,9 +28,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 32 32"><path d="M16 1.5l2.2 6.3 4.1-2.6-.9 5.6 6.1-1.5-3.4 5 4.4 1.9-6 2.6 1.8 3.8-5.4-.9.4 5.2-3.3-2.9-1.3 6.9h-1.4l-1.3-6.9-3.3 2.9.4-5.2-5.4.9 1.8-3.8-6-2.6 4.4-1.9-3.4-5 6.1 1.5-.9-5.6 4.1 2.6z"/></svg>
-        </div>
+        <img class="logo" src="assets/icon.svg" alt="" width="42" height="42">
         <div>
           <h1>Maple Tracker</h1>
           <p class="sub" id="updated">Loading…</p>
@@ -49,8 +59,11 @@
   <main id="view"></main>
 
   <footer class="foot">
-    Data: Nexon GMS public rankings (daily) · Culvert score entered by hand ·
-    <a href="https://github.com/" id="repo-link">source code</a>
+    <p>Data: NEXON GMS public rankings (daily) · Culvert score entered by hand ·
+      <a href="https://github.com/TonyWeng25/maplestory-tracker" id="repo-link">source code</a></p>
+    <p>© 2026 <a href="https://github.com/TonyWeng25">TonyWeng25</a> — Maple Tracker. All rights reserved.
+      Code, design and text may not be copied or reused without permission (<a href="https://github.com/TonyWeng25/maplestory-tracker/blob/main/LICENSE">license</a>).
+      MapleStory is a trademark of NEXON; game data and character images © NEXON. Unofficial fan project, not affiliated with or endorsed by NEXON.</p>
   </footer>
 
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">

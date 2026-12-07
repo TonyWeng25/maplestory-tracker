@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -11,7 +10,7 @@ import pandas as pd
 
 from . import db, levels
 from .collector import CONFIG, load_config
-from .nexon import world_name
+from .nexon import world_name, world_scope_label
 
 ROOT = Path(__file__).resolve().parent.parent
 DASHBOARD_JSON = ROOT / "docs" / "data" / "dashboard.json"
@@ -29,6 +28,10 @@ def load_frames(db_path=db.DEFAULT_DB) -> dict[str, pd.DataFrame]:
         "weekly": q("SELECT * FROM weekly_manual ORDER BY character, week_start"),
         "level_ups": q("SELECT * FROM v_level_ups ORDER BY character, level"),
         "peers": q("SELECT * FROM class_peers ORDER BY job, name, snapshot_date"),
+        "neighbours": q("""SELECT n.* FROM rank_neighbors n
+                           JOIN (SELECT character, MAX(snapshot_date) d FROM rank_neighbors GROUP BY character) m
+                             ON m.character = n.character AND m.d = n.snapshot_date
+                           ORDER BY n.character, n.board, n.rank"""),
     }
     conn.close()
     return frames
@@ -125,11 +128,31 @@ def benchmark(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, max_days: int
     }
 
 
+COPYRIGHT = "© 2026 TonyWeng25 — Maple Tracker. All rights reserved. Game data © NEXON."
+
+
+def _neighbours(nb: pd.DataFrame, name: str, last) -> dict:
+    """Latest 2-above / 2-below lists per leaderboard, with the EXP gap to the character."""
+    mine = nb[nb.character == name]
+    me = int(last.total_exp) if pd.notna(last.total_exp) else None
+    out = {}
+    for board, rows in mine.groupby("board"):
+        out[board] = [{"rank": int(r["rank"]), "name": r["name"], "level": int(r["level"]),
+                       "pct": levels.exp_pct(int(r["level"]), int(r["exp"])),
+                       "gap": None if me is None else int(r["total_exp"]) - me,
+                       "me": str(r["name"]).lower() == name.lower(), "date": r["snapshot_date"]}
+                      for _, r in rows.sort_values("rank").iterrows()]
+    return out
+
+
 def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> dict:
     f = load_frames(db_path)
     cfg = {c["name"].lower(): c for c in load_config(config_path)} if Path(config_path).exists() else {}
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "demo": demo, "characters": []}
+           "copyright": COPYRIGHT, "demo": demo,
+           # Lifetime EXP needed to reach each level: lets the dashboard recompute goals in the browser
+           "exp_to_reach": {str(l): v for l, v in levels.cumulative_at_level().items()},
+           "characters": []}
 
     for _, ch in f["characters"].iterrows():
         hist = f["progress"][f["progress"].character == ch["name"]].reset_index(drop=True)
@@ -143,7 +166,8 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
             "lvl_dec": _clean(round(r.level_decimal, 4)), "total": _clean(r.total_exp),
             "gained": _clean(r.exp_gained), "per_day": _clean(r.exp_per_day),
             "r_overall": _clean(r.rank_overall), "r_world": _clean(r.rank_world),
-            "r_job": _clean(r.rank_job), "legion": _clean(r.legion_level),
+            "r_job": _clean(r.rank_job), "r_job_world": _clean(getattr(r, "rank_job_world", None)),
+            "legion": _clean(r.legion_level),
             "raid": _clean(r.raid_power), "ach": _clean(r.achievement_score),
             "fame": _clean(r.fame), "exp_week": _clean(r.exp_week),
         } for r in hist.itertuples()]
@@ -152,6 +176,7 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
             "name": ch["name"], "region": ch["region"], "label": c.get("label"),
             "world_name": _clean(ch["world_name"]) or world_name(_clean(ch["world_id"])),
             "job": _clean(ch["job"]), "img_url": _clean(ch["img_url"]),
+            "world_scope": world_scope_label(ch["region"], _clean(ch["world_id"])),
             "first_seen": _clean(ch["first_seen"]),
             "latest": {k: _clean(v) for k, v in last.items()},
             "pace": {k: _clean(v) for k, v in pace.items()},
@@ -163,6 +188,7 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
             "level_ups": [{"level": int(r.level), "date": r.reached_on}
                           for r in f["level_ups"][f["level_ups"].character == ch["name"]].itertuples()
                           if r.reached_on > hist.iloc[0].snapshot_date],
+            "neighbours": _neighbours(f["neighbours"], ch["name"], last),
             "benchmark": json.loads(json.dumps(
                 benchmark({"name": ch["name"], "job": ch["job"], "region": ch["region"]}, hist, f["peers"]),
                 default=_clean)),
@@ -232,20 +258,20 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
     prog = f["progress"]
     latest = prog.sort_values("snapshot_date").groupby("character").tail(1)
     summary = latest[["character", "snapshot_date", "level", "exp_pct", "job", "world_id",
-                      "rank_overall", "rank_world", "rank_job", "legion_level", "raid_power",
-                      "achievement_score", "exp_week"]].copy()
+                      "rank_overall", "rank_world", "rank_job", "rank_job_world", "legion_level",
+                      "raid_power", "achievement_score", "exp_week"]].copy()
     summary.insert(6, "world", summary.world_id.map(world_name))
     summary = summary.drop(columns="world_id")
     summary.columns = ["Character", "Last snapshot", "Level", "EXP %", "Class", "World",
-                       "Overall rank", "World rank", "Class rank", "Legion level",
+                       "Overall rank", "World rank", "Class rank", "Class rank in world", "Legion level",
                        "Raid power", "Achievement score", "EXP this week (Nexon)"]
 
     hist = prog[["character", "snapshot_date", "level", "exp_pct", "level_decimal", "total_exp",
-                 "exp_gained", "exp_per_day", "rank_overall", "rank_world", "rank_job",
+                 "exp_gained", "exp_per_day", "rank_overall", "rank_world", "rank_job", "rank_job_world",
                  "exp_week", "legion_level", "raid_power", "achievement_score", "fame"]].copy()
     hist.columns = ["Character", "Date", "Level", "EXP %", "Decimal level", "Total EXP",
                     "EXP gained", "EXP / day", "Overall rank", "World rank", "Class rank",
-                    "EXP this week (Nexon)", "Legion level", "Raid power", "Achievement score", "Fame"]
+                    "Class rank in world", "EXP this week (Nexon)", "Legion level", "Raid power", "Achievement score", "Fame"]
 
     weekly = f["weekly"].drop(columns="updated_at").rename(columns={
         "character": "Character", "week_start": "Week (Monday)", "culvert": "Culvert",
@@ -265,6 +291,9 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
                "EXP to next level", "Cumulative EXP at level", "Culvert"}
 
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
+        props = xw.book.properties
+        props.creator = props.lastModifiedBy = "TonyWeng25 — Maple Tracker"
+        props.title, props.description = "Maple Tracker export", COPYRIGHT
         for title, df in sheets.items():
             df.to_excel(xw, sheet_name=title, index=False)
             ws = xw.sheets[title]
