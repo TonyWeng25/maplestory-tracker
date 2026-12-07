@@ -15,8 +15,9 @@ from . import levels
 from .nexon import FINAL_JOBS, PAGE_SIZE, REGION_WORLDS, NexonClient, NexonError, world_name
 
 log = logging.getLogger("tracker")
-THRESHOLDS = (300, 290, 280, 270, 260)     # descending: each search narrows the next one
-MAX_CONSECUTIVE_FAILURES = 3                # 3 boards in a row refused = we are being blocked: stop
+THRESHOLDS = (300, 290, 280, 270, 260)
+MAX_CONSECUTIVE_FAILURES = 3   # 3 boards in a row refused = we are being blocked: stop
+MAX_STEPS = 200                # safety net for one threshold search (a real one takes < 30 requests)
 
 
 def demographics_week(today: date) -> date:
@@ -63,7 +64,11 @@ def collect_peers(client: NexonClient, conn, characters: list[dict], day: str, s
 
 # --------------------------------------------------------------------- project 2: demographics
 class _Board:
-    """Memoised access to one leaderboard, by start rank."""
+    """Memoised access to one leaderboard, by position.
+
+    Each row gets `_pos`, its position in the board (page_index + offset). Never use the `rank` field
+    for counting: tied characters share a rank (positions 5008 and 5009 can both be "rank 5008"),
+    so after a long tie the rank stops matching the position."""
 
     def __init__(self, client: NexonClient, board: str, **params):
         self.client, self.board, self.params, self.cache = client, board, params, {}
@@ -73,7 +78,7 @@ class _Board:
         if start not in self.cache:
             total, rows = self.client.slice(self.board, start, **self.params)
             self.total = total
-            self.cache[start] = rows
+            self.cache[start] = [{**r, "_pos": start + i} for i, r in enumerate(rows)]
         return self.cache[start]
 
 
@@ -101,7 +106,7 @@ def count_at_least(board: _Board, level: int, lo: int, hi: int, guess: int | Non
     lo_known = hi_known = False           # bounds given by the caller are loose: tighten them first
     for rows in board.cache.values():     # slices read for other thresholds often enclose this one
         for r in rows:
-            rank, t = int(r["rank"]), _total(r)
+            rank, t = r["_pos"], _total(r)
             if t >= target and rank >= lo:
                 lo, t_lo, lo_known = rank, t, True
             elif t < target and rank - 1 <= hi:
@@ -115,7 +120,9 @@ def count_at_least(board: _Board, level: int, lo: int, hi: int, guess: int | Non
         start = lo + 1
     gallop, step = PAGE_SIZE, 0
 
-    while hi - lo > PAGE_SIZE:
+    for _ in range(MAX_STEPS):
+        if hi - lo <= PAGE_SIZE:
+            break
         if not (lo_known and hi_known):   # phase 1: bracket
             mid = start
         else:                             # phase 2: narrow
@@ -133,18 +140,21 @@ def count_at_least(board: _Board, level: int, lo: int, hi: int, guess: int | Non
             continue
         totals = [_total(r) for r in rows]
         if totals[-1] >= target:          # whole slice qualifies: the cut-off is further down
-            lo, t_lo, lo_known = int(rows[-1]["rank"]), totals[-1], True
+            lo, t_lo, lo_known = rows[-1]["_pos"], totals[-1], True
             start = lo + 1 + gallop
         elif totals[0] < target:          # nobody in the slice qualifies: the cut-off is above
-            hi, t_hi, hi_known = int(rows[0]["rank"]) - 1, totals[0], True
+            hi, t_hi, hi_known = rows[0]["_pos"] - 1, totals[0], True
             start = hi - gallop - PAGE_SIZE + 1
         else:                             # the cut-off is inside this slice
-            return max(int(r["rank"]) for r, t in zip(rows, totals) if t >= target)
+            return max(r["_pos"] for r, t in zip(rows, totals) if t >= target)
         gallop *= 2
+    else:   # every probe moves lo or hi, so this only happens if the board is not sorted as expected
+        raise NexonError(f"{board.board} {board.params}: Lv {level} search did not converge "
+                         f"(positions {lo}-{hi}) — leaderboard not sorted by lifetime EXP?")
     if hi <= lo:
         return lo
     rows = board.at(lo + 1)
-    inside = [int(r["rank"]) for r in rows if _total(r) >= target and int(r["rank"]) <= hi]
+    inside = [r["_pos"] for r in rows if _total(r) >= target and r["_pos"] <= hi]
     return max(inside, default=lo)
 
 

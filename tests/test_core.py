@@ -284,3 +284,39 @@ def test_old_snapshots_table_gets_new_columns(tmp_path):
     old.commit(); old.close()
     cols = {r[1] for r in db.connect(path).execute("PRAGMA table_info(snapshots)")}
     assert {"rank_job_world", "rank_job_world_change"} <= cols
+
+
+def test_demographics_search_with_tied_ranks():
+    """Real boards give tied characters the same rank (positions 5008 and 5009 both "rank 5008").
+    Counting by rank instead of position looped forever on long ties (weekly job stuck 2 h)."""
+    import random
+    from tracker import insights
+
+    cum = levels.cumulative_at_level()
+    rnd = random.Random(3)
+    for _ in range(30):
+        # long runs of identical characters (same level, 0 EXP), around and away from the cut-offs
+        vals = []
+        for lv in (300, 295, 290, 285, 280, 275, 270, 265, 260, 255, 230, 200, 150):
+            vals += [(lv, 0)] * rnd.choice([0, 3, 40, 400, 2500])
+            vals += [(lv, rnd.randint(1, 10**9)) for _ in range(rnd.randint(0, 300))]
+        vals.sort(key=lambda x: -levels.total_exp(*x))
+        rows, prev = [], None
+        for pos, (lv, e) in enumerate(vals, 1):
+            t = levels.total_exp(lv, e)
+            rank = rows[-1]["rank"] if prev == t else pos         # competition ranking, like Nexon
+            rows.append({"rank": rank, "level": lv, "exp": e})
+            prev = t
+        truth = {f"ge_{t}": sum(levels.total_exp(r["level"], r["exp"]) >= cum[t] for r in rows)
+                 for t in insights.THRESHOLDS}
+
+        class C:
+            calls = 0
+            def slice(self, board, start, **kw):
+                C.calls += 1
+                assert C.calls < 400
+                return len(rows), rows[start - 1:start + 9]
+
+        for guess in (None, truth, {k: max(0, v - 37) for k, v in truth.items()}):
+            got = insights.threshold_counts(insights._Board(C(), "job"), guess)
+            assert {k: got[k] for k in truth} == truth
