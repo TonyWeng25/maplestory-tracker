@@ -447,7 +447,7 @@
       <div class="grid g-21 section">
         <section class="card reveal" style="--i:7">
           <h2>Culvert score</h2>
-          <p class="hint">Weekly, entered by hand (GitHub form or <code>python -m tracker weekly</code>) · shows at least the last 8 weeks</p>
+          <p class="hint">Weekly (weeks start on Thursday, the GMS reset), entered by hand (GitHub form or <code>python -m tracker weekly</code>) · shows at least the last 8 weeks</p>
           <div class="chart"><canvas id="ch-culvert"></canvas></div>
         </section>
         <section class="card reveal" style="--i:8">
@@ -527,7 +527,7 @@
       ...barStyle(color), maxBarThickness: 28 }] },
       options: (() => {
         const o = baseOptions({ yFmt: int, tip: (ctx) => ` Culvert: ${int(ctx.parsed.y)}` });
-        o.scales.x.time.unit = "week"; o.scales.x.offset = true;
+        Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */ o.scales.x.offset = true;
         o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x);
         return o;
       })() }, { timed: true, empty: (c.weekly || []).some((x) => x.culvert !== null)
@@ -871,7 +871,7 @@
     mount("cmp-culvert", { type: "line", data: { datasets: chars.map((c) =>
       line(c.name, colorOf(c._i), (c.weekly || []).filter((x) => x.culvert !== null && (!days || addDays(x.week_start, 6) >= ww.from))
         .map((x) => ({ x: x.week_start, y: x.culvert })))) },
-      options: (() => { const o = baseOptions({ yFmt: int }); o.scales.x.time.unit = "week";
+      options: (() => { const o = baseOptions({ yFmt: int }); Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */
         o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x); return o; })() },
       { timed: true, empty: "No Culvert score in this date range." });
   }
@@ -998,7 +998,7 @@
 
     mount("ins-trend", { type: "line", data: { datasets: [line(`Lv ${lab(T)}`, css("--maple-2"),
       (R.history || []).map((r) => ({ x: r.d, y: r[key] })), { fill: "start", backgroundColor: gradientFill(css("--maple-2") || "#ff4d8d") })] },
-      options: (() => { const o = baseOptions({ yFmt: int }); o.scales.x.time.unit = "week"; return o; })() },
+      options: (() => { const o = baseOptions({ yFmt: int }); Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */ return o; })() },
     { empty: "The trend appears once two complete weekly snapshots are stored." });
   }
 

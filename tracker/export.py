@@ -275,7 +275,7 @@ def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
                     "Class rank in world", "EXP this week (Nexon)", "Legion level", "Raid power", "Achievement score", "Fame"]
 
     weekly = f["weekly"].drop(columns="updated_at").rename(columns={
-        "character": "Character", "week_start": "Week (Monday)", "culvert": "Culvert",
+        "character": "Character", "week_start": "Week (from Thursday)", "culvert": "Culvert",
         "note": "Note"})
     first = prog.groupby("character").snapshot_date.min()
     ups = f["level_ups"][f["level_ups"].reached_on > f["level_ups"].character.map(first)]

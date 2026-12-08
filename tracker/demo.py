@@ -74,7 +74,7 @@ def generate(days: int = 120, end: date = date(2026, 12, 4), seed: int = 7, path
             })
         # Weekly guild content: Culvert slowly climbing
         for w in range(days // 7):
-            wk = (end - timedelta(days=end.weekday())) - timedelta(weeks=w)
+            wk = db.week_start(end) - timedelta(weeks=w)
             base = {"Saffronyx": 61_000, "DemoBishop": 18_000, "DemoHero": 34_000}[name]
             db.upsert_weekly(conn, name, wk.isoformat(),
                              culvert=int(base * (1 - 0.012 * w) * rng.uniform(.95, 1.05)),

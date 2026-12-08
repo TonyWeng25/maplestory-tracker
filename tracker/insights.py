@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
-from . import levels
+from . import db, levels
 from .nexon import FINAL_JOBS, PAGE_SIZE, REGION_WORLDS, NexonClient, NexonError, world_name
 
 log = logging.getLogger("tracker")
@@ -23,7 +23,7 @@ MAX_STEPS = 200                # safety net for one threshold search (a real one
 def demographics_week(today: date) -> date:
     """Snapshots are filed under the Thursday of their week (the scheduled run day), so any re-run
     later in the week resumes the same snapshot instead of starting a new, partial one."""
-    return today - timedelta(days=(today.weekday() - 3) % 7)
+    return db.week_start(today)
 
 
 # --------------------------------------------------------------------- project 1: peers

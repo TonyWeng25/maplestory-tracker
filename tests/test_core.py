@@ -207,8 +207,8 @@ def test_old_database_drops_flag_race_and_keeps_culvert(tmp_path):
     conn = db.connect(path)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(weekly_manual)")}
     assert "flag_race" not in cols
-    assert conn.execute("SELECT culvert FROM weekly_manual").fetchone()[0] == 156023
-    db.upsert_weekly(conn, "A", "2026-11-30", None, "note")      # None keeps the stored score
+    assert tuple(conn.execute("SELECT week_start, culvert FROM weekly_manual").fetchone()) == ("2026-12-03", 156023)
+    db.upsert_weekly(conn, "A", "2026-12-03", None, "note")      # None keeps the stored score
     assert tuple(conn.execute("SELECT culvert, note FROM weekly_manual").fetchone()) == (156023, "note")
 
 
@@ -421,3 +421,43 @@ def test_eta_far_away_has_no_date():
                          {"snapshot_date": "2026-12-02", "level": 200, "exp": 0, "total_exp": 3_000, "exp_week": None}])
     pace, eta = export.pace_and_eta(hist)
     assert eta["next_level"]["date"] is None and eta["next_level"]["days"] > 365 * 30
+
+
+# ---------------------------------------------------------------- weeks start on Thursday
+def test_week_starts_on_thursday():
+    from datetime import date
+    assert [str(db.week_start(date(2026, 12, d))) for d in (2, 3, 6, 9, 10)] == \
+        ["2026-11-26", "2026-12-03", "2026-12-03", "2026-12-03", "2026-12-10"]
+
+
+def test_monday_weeks_moved_to_thursday_weeks(tmp_path):
+    """Scores stored under Monday weeks move to the Thursday week they were entered in."""
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE weekly_manual (character TEXT NOT NULL, week_start TEXT NOT NULL, culvert INTEGER, "
+                "note TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (character, week_start))")
+    old.executemany("INSERT INTO weekly_manual VALUES (?, ?, ?, NULL, ?)", [
+        ("Saffronyx", "2026-11-30", 156_023, "2026-12-05T14:30:58+00:00"),   # entered Sat 5 Dec -> week of Thu 3 Dec
+        ("Saffronyx", "2026-11-23", 150_000, "2026-11-24T10:00:00+00:00"),   # entered Tue 24 Nov -> week of Thu 19 Nov
+        ("RubyOnyx", "2026-11-16", 40_000, "2026-12-01T10:00:00+00:00"),     # entered later -> Thu inside that week
+    ])
+    old.commit(); old.close()
+    conn = db.connect(path)
+    got = {(r[0], r[1]): r[2] for r in conn.execute("SELECT character, week_start, culvert FROM weekly_manual")}
+    assert got == {("Saffronyx", "2026-12-03"): 156_023, ("Saffronyx", "2026-11-19"): 150_000,
+                   ("RubyOnyx", "2026-11-19"): 40_000}
+    conn.close()
+    assert db.connect(path).execute("SELECT COUNT(*) FROM weekly_manual").fetchone()[0] == 3   # idempotent
+
+
+def test_weekly_entry_is_filed_under_thursday(tmp_path):
+    from tracker.__main__ import cmd_weekly
+    conn = db.connect(tmp_path / "t.db")
+    db.upsert_character(conn, "Saffronyx", "eu", 46, "Solis", "Night Lord", None, "2026-12-01")
+    conn.commit(); conn.close()
+
+    class A:
+        db, character, culvert, note, week = tmp_path / "t.db", "saffronyx", 160_000, None, "2026-12-08"
+    assert cmd_weekly(A()) == 0
+    assert db.connect(tmp_path / "t.db").execute("SELECT week_start FROM weekly_manual").fetchone()[0] == "2026-12-03"

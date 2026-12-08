@@ -182,7 +182,7 @@ summary table of the run shows how many seconds each request took; above ~10 s, 
 | `characters` | 1 / character | region, world, class, avatar, first/last snapshot |
 | `snapshots` | 1 / character / day | every collected metric (key: character + date) |
 | `rank_neighbors` | 1 / character / board / rank / day | the 2 characters above and below on each leaderboard |
-| `weekly_manual` | 1 / character / week | Culvert score, note (week = Monday) |
+| `weekly_manual` | 1 / character / week | Culvert score, note (week = Thursday to Wednesday, like the GMS weekly reset) |
 | `class_peers` | 1 / peer / day | the ~100 class-leaderboard neighbours of each character |
 | `demographics` | 1 / class or world / week | ranked characters and Lv 260/270/280/285/290/300 counts |
 | `v_progress` | 1 / character / day | + `level_decimal`, `exp_gained`, `exp_per_day` (`LAG` window functions) |

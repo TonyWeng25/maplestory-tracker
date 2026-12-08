@@ -23,7 +23,7 @@ import json
 import logging
 import os
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import collector, db, export, insights
@@ -31,10 +31,6 @@ from .nexon import NexonClient, NexonError, world_name
 
 ROOT = Path(__file__).resolve().parent.parent
 LAST_RUN = ROOT / "data" / "last_run.json"
-
-
-def monday(d: date) -> date:
-    return d - timedelta(days=d.weekday())
 
 
 def cmd_collect(a):
@@ -122,7 +118,7 @@ def cmd_update(a):
 
 
 def cmd_weekly(a):
-    week = monday(date.fromisoformat(a.week) if a.week else datetime.now(timezone.utc).date())
+    week = db.week_start(date.fromisoformat(a.week) if a.week else datetime.now(timezone.utc).date())
     conn = db.connect(a.db)
     row = conn.execute("SELECT name FROM characters WHERE lower(name)=lower(?)", (a.character,)).fetchone()
     if not row:

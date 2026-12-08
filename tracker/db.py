@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS rank_neighbors (
 -- Data no public source exposes: entered by hand (CLI, notebook or GitHub form)
 CREATE TABLE IF NOT EXISTS weekly_manual (
     character    TEXT NOT NULL REFERENCES characters(name),
-    week_start   TEXT NOT NULL,                  -- Monday of the week, YYYY-MM-DD
+    week_start   TEXT NOT NULL,                  -- Thursday of the week (GMS weekly reset), YYYY-MM-DD
     culvert      INTEGER,
     note         TEXT,
     updated_at   TEXT NOT NULL,
@@ -194,6 +194,30 @@ def _migrate(conn) -> None:
     if "flag_race" in cols:                        # Flag Race tracking removed (Dec 2026)
         conn.execute("ALTER TABLE weekly_manual DROP COLUMN flag_race")
         conn.commit()
+    if cols:
+        _thursday_weeks(conn)                      # weeks start on Thursday (Dec 2026)
+
+
+def week_start(d: date) -> date:
+    """Thursday starting the week of `d`: GMS weekly content (Culvert) resets on Thursday 00:00 UTC."""
+    return d - timedelta(days=(d.weekday() - 3) % 7)
+
+
+def _thursday_weeks(conn) -> None:
+    """Weeks used to start on Monday (before Dec 2026). A score entered during its Monday week goes to
+    the Thursday week of the day it was entered (it was the week in progress); one entered later for a
+    past week goes to the Thursday inside that Monday week."""
+    rows = conn.execute("SELECT character, week_start, updated_at FROM weekly_manual").fetchall()
+    old = [r for r in rows if date.fromisoformat(r[1]).weekday() == 0]
+    if not old:
+        return
+    for character, monday, updated in sorted(old, key=lambda r: r[2] or ""):
+        m = date.fromisoformat(monday)
+        entered = date.fromisoformat((updated or monday)[:10])
+        new = week_start(entered) if m <= entered <= m + timedelta(days=6) else m + timedelta(days=3)
+        conn.execute("UPDATE OR REPLACE weekly_manual SET week_start=? WHERE character=? AND week_start=?",
+                     (new.isoformat(), character, monday))
+    conn.commit()
 
 
 def upsert_character(conn, name, region, world_id, world_name, job, img_url, day):
