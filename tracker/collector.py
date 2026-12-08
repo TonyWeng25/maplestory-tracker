@@ -16,15 +16,15 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config" / "characters.json"
 
 
-LATE_RUN_HOURS = 3     # a 23:37 run started after midnight, or the 01:37 backup, still belongs to "yesterday"
+LATE_RUN_HOURS = 3     # a late 23:37 run, or the 01:37 run, still belongs to "yesterday"
 
 
 def snapshot_day(now: datetime) -> date:
     """Day a snapshot is filed under (UTC).
 
-    The daily job is scheduled at 23:37 UTC with a backup run at 01:37 UTC, and GitHub can start
-    scheduled runs late (up to ~1 h at busy times). A run between 00:00 and 03:00 UTC is therefore filed
-    under the previous day, so a late start never creates a gap followed by a duplicate.
+    The daily job runs several times a day (last ones at 23:37 and 01:37 UTC) and GitHub can start
+    scheduled runs late. A run between 00:00 and 03:00 UTC is therefore filed under the previous day,
+    so a late start never creates a gap followed by a duplicate.
     """
     now = now.astimezone(timezone.utc)
     return (now - timedelta(days=1)).date() if now.hour < LATE_RUN_HOURS else now.date()
@@ -193,12 +193,42 @@ def share_legion(conn, config: list[dict]) -> int:
     return filled
 
 
+IGNORED_IN_COMPARISON = {"character", "snapshot_date", "fetched_at", "legion_from"}
+
+
+def is_new_data(conn, snap: dict) -> bool:
+    """Does this snapshot differ from the character's latest stored one (any earlier or same day)?
+
+    Nexon refreshes its rankings about once a day, at a time that varies. The tracker runs several times
+    a day; a run whose data is identical to what is already stored has nothing new to say.
+    """
+    row = conn.execute("SELECT * FROM snapshots WHERE character = ? COLLATE NOCASE "
+                       "ORDER BY snapshot_date DESC LIMIT 1", (snap["character"],)).fetchone()
+    if row is None:
+        return True
+    stored = dict(zip(row.keys(), row))
+    for k, v in snap.items():
+        if k in IGNORED_IN_COMPARISON or k not in stored:
+            continue
+        if k in LEGION_FIELDS and v is None and stored.get("legion_from"):
+            continue                              # Legion shared from another character of the account
+        if v != stored[k] and not (isinstance(v, float) and stored[k] is not None and abs(v - stored[k]) < 1e-9):
+            return True
+    return False
+
+
 def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = None) -> list[dict]:
-    """Collect every configured character and store today's snapshot."""
+    """Collect every configured character and store the day's snapshot (one row per day).
+
+    Several runs a day: each one replaces the day's row, so the last run of the day is kept. When no
+    tracked character changed since the latest stored snapshot (Nexon has not refreshed its rankings
+    yet), nothing is written: no row copied from yesterday, no commit. Every returned snapshot has
+    "stored": True/False.
+    """
     now = datetime.now(timezone.utc)
     conn = db.connect(db_path)
-    results, raw = [], {}
-    clients: dict[str, NexonClient] = {}
+    results, raw, clients = [], {}, {}
+    fetched: list[tuple[NexonClient, str, dict]] = []
 
     for char in load_config(config_path):
         name, region = char["name"], char.get("region", "eu").lower()
@@ -211,23 +241,34 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = N
             log.error("  ✗ %s", exc)
             continue
         raw[name] = responses
+        fetched.append((client, region, snap))
+        log.info("  ✓ Lv.%s (%s) · %s · %s · rank #%s",
+                 snap["level"], "MAX" if snap["exp_pct"] is None else f"{snap['exp_pct']:.2f} %", snap["job"],
+                 world_name(snap["world_id"]), snap["rank_overall"])
+
+    # One changed character is enough: Nexon refreshed, so store everyone (dormant characters included)
+    fresh = any(is_new_data(conn, snap) for _, _, snap in fetched)
+    if fetched and not fresh:
+        log.info("Nexon rankings unchanged since the last stored snapshot: nothing stored.")
+    for client, region, snap in fetched:
+        snap["stored"] = fresh
+        results.append(snap)
+        if not fresh:
+            continue
         db.upsert_character(conn, snap["character"], region, snap["world_id"],
                             world_name(snap["world_id"]), snap["job"], snap["img_url"],
                             snap["snapshot_date"])
         db.upsert_snapshot(conn, snap)
-        neighbours = fetch_neighbours(client, snap)
-        db.replace_neighbours(conn, snap["snapshot_date"], snap["character"], neighbours)
-        results.append(snap)
-        log.info("  ✓ Lv.%s (%s) · %s · %s · rank #%s",
-                 snap["level"], "MAX" if snap["exp_pct"] is None else f"{snap['exp_pct']:.2f} %", snap["job"],
-                 world_name(snap["world_id"]), snap["rank_overall"])
+        db.replace_neighbours(conn, snap["snapshot_date"], snap["character"], fetch_neighbours(client, snap))
+    if fresh:
+        log.info("Stored as the snapshot of %s.", fetched[0][2]["snapshot_date"])
 
     shared = share_legion(conn, load_config(config_path))
     if shared:
         log.info("Legion shared across the account: %s snapshot(s) filled", shared)
     conn.commit()
     conn.close()
-    if raw_dump:
+    if raw_dump and fresh:
         raw_dump.parent.mkdir(parents=True, exist_ok=True)
         raw_dump.write_text(json.dumps({"fetched_at": now.isoformat(), "responses": raw},
                                        indent=1, ensure_ascii=False))

@@ -108,7 +108,14 @@ def cmd_demographics(a):
 
 
 def cmd_update(a):
-    code = cmd_collect(a)
+    snaps = collector.collect(a.db, raw_dump=LAST_RUN)
+    if not snaps:
+        logging.error("No character collected.")
+        return 1
+    if not any(s["stored"] for s in snaps):
+        logging.info("Nothing new from Nexon: peers and exports left as they are.")
+        return 0
+    code = 0
     try:
         cmd_peers(a)
     except Exception as exc:                     # the benchmark must never block the daily snapshot

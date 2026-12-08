@@ -70,7 +70,7 @@ def test_collect_end_to_end_with_mocked_api(tmp_path, monkeypatch):
         return Resp(raw[key])
 
     monkeypatch.setattr(nexon.requests.Session, "get", fake_get)
-    monkeypatch.setattr(nexon.NexonClient, "delay", 0)
+    monkeypatch.setattr(nexon.time, "sleep", lambda s: None)   # no pacing in tests
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps({"characters": [{"name": "saffronyx", "region": "eu"}]}))
     snaps = collector.collect(tmp_path / "t.db", cfg, raw_dump=tmp_path / "raw.json")
@@ -461,3 +461,82 @@ def test_weekly_entry_is_filed_under_thursday(tmp_path):
         db, character, culvert, note, week = tmp_path / "t.db", "saffronyx", 160_000, None, "2026-12-08"
     assert cmd_weekly(A()) == 0
     assert db.connect(tmp_path / "t.db").execute("SELECT week_start FROM weekly_manual").fetchone()[0] == "2026-12-03"
+
+
+# ---------------------------------------------------------------- several runs a day, one snapshot a day
+def _fake_nexon(monkeypatch, exp_of):
+    """Mocked API serving the real Saffronyx payloads, with the in-level EXP taken from exp_of()."""
+    from tracker import nexon
+    raw = json.loads(FIXTURE.read_text())["responses"]["Saffronyx"]
+    board_of = {"world": "world", "job": "job", "legion": "legion", "achievement": "achievement", "fame": "fame"}
+    calls = {"n": 0}
+
+    class Resp:
+        status_code = 200
+        def __init__(self, row): self._row = row
+        def json(self): return {"totalCount": 1, "ranks": [self._row]}
+
+    def fake_get(self, url, params=None, timeout=None):
+        calls["n"] += 1
+        board = url.rsplit("/", 1)[-1]
+        key = {"legendary": "overall", "weekly": "weekly", "monthly": "monthly"}[params["id"]] \
+            if board == "overall" else board_of[board]
+        return Resp({**raw[key], "exp": exp_of()} if key == "overall" else raw[key])
+
+    monkeypatch.setattr(nexon.requests.Session, "get", fake_get)
+    monkeypatch.setattr(nexon.time, "sleep", lambda s: None)   # no pacing in tests
+    return calls
+
+
+def _run_at(monkeypatch, when, tmp_path):
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None): return when
+    monkeypatch.setattr(collector, "datetime", FixedDatetime)
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps({"characters": [{"name": "Saffronyx", "region": "eu"}]}))
+    return collector.collect(tmp_path / "t.db", cfg, raw_dump=tmp_path / "raw.json")
+
+
+def test_repeated_runs_store_one_snapshot_per_day_and_only_new_data(tmp_path, monkeypatch):
+    exp = {"v": 100_000_000_000_000}
+    _fake_nexon(monkeypatch, lambda: exp["v"])
+    utc = timezone.utc
+    rows = lambda: [tuple(r) for r in db.connect(tmp_path / "t.db").execute(
+        "SELECT snapshot_date, exp, substr(fetched_at, 12, 5) FROM snapshots ORDER BY 1")]
+
+    assert _run_at(monkeypatch, datetime(2026, 12, 8, 14, 37, tzinfo=utc), tmp_path)[0]["stored"]
+    assert rows() == [("2026-12-08", 100_000_000_000_000, "14:37")]
+    mtime = (tmp_path / "raw.json").stat().st_mtime_ns
+
+    # Same data a few hours later (Nexon not refreshed): nothing written, raw dump untouched
+    assert not _run_at(monkeypatch, datetime(2026, 12, 8, 17, 37, tzinfo=utc), tmp_path)[0]["stored"]
+    assert rows() == [("2026-12-08", 100_000_000_000_000, "14:37")]
+    assert (tmp_path / "raw.json").stat().st_mtime_ns == mtime
+
+    # Nexon refreshed in the evening: the day's row is replaced (still one row for the day)
+    exp["v"] += 5_000_000_000_000
+    assert _run_at(monkeypatch, datetime(2026, 12, 8, 23, 37, tzinfo=utc), tmp_path)[0]["stored"]
+    assert rows() == [("2026-12-08", 105_000_000_000_000, "23:37")]
+
+    # Next day, before Nexon's refresh: no copy of yesterday's figures under the new day
+    assert not _run_at(monkeypatch, datetime(2026, 12, 9, 1, 37, tzinfo=utc), tmp_path)[0]["stored"]
+    assert not _run_at(monkeypatch, datetime(2026, 12, 9, 14, 37, tzinfo=utc), tmp_path)[0]["stored"]
+    assert [r[0] for r in rows()] == ["2026-12-08"]
+    exp["v"] += 4_000_000_000_000
+    assert _run_at(monkeypatch, datetime(2026, 12, 9, 17, 37, tzinfo=utc), tmp_path)[0]["stored"]
+    assert [r[:2] for r in rows()] == [("2026-12-08", 105_000_000_000_000), ("2026-12-09", 109_000_000_000_000)]
+
+
+def test_update_skips_exports_when_nothing_is_new(tmp_path, monkeypatch):
+    from tracker import __main__ as cli
+    exported = []
+    monkeypatch.setattr(collector, "collect", lambda *a, **k: [{"stored": False}])
+    monkeypatch.setattr(cli, "cmd_export", lambda a: exported.append(1) or 0)
+    monkeypatch.setattr(cli, "cmd_peers", lambda a: exported.append(2) or 0)
+
+    class A:
+        db = tmp_path / "t.db"
+    assert cli.cmd_update(A()) == 0 and exported == []
+    monkeypatch.setattr(collector, "collect", lambda *a, **k: [{"stored": True}])
+    assert cli.cmd_update(A()) == 0 and exported == [2, 1]

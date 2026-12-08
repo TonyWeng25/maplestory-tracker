@@ -5,12 +5,14 @@ name: Daily snapshot
 
 on:
   schedule:
-    # GitHub may delay scheduled runs at busy times, the start of each hour above all, and can even drop
-    # them: so off-peak minutes, plus a backup run. Any run before 03:00 UTC is filed under the previous
-    # day (tracker/collector.py: snapshot_day), so the backup refreshes the same day's snapshot, or fills
-    # it in if the 23:37 run never started.
-    - cron: "37 23 * * *"     # every day at 23:37 UTC
-    - cron: "37 1 * * *"      # backup, 01:37 UTC (same day as the 23:37 run)
+    # Several runs a day, one snapshot a day. GitHub delays scheduled runs at busy times (sometimes by
+    # hours) and can drop them, and Nexon refreshes its rankings once a day at a time that varies
+    # (after 12:20 UTC on 8 Dec). So the job runs every 3 hours from the afternoon on, at off-peak minutes:
+    # - each run replaces the day's snapshot, so the last one of the day is kept;
+    # - a run that finds nothing new at Nexon writes nothing and commits nothing;
+    # - a run before 03:00 UTC belongs to the previous day (tracker/collector.py: snapshot_day).
+    - cron: "37 14,17,20,23 * * *"   # 14:37, 17:37, 20:37, 23:37 UTC
+    - cron: "37 1 * * *"             # 01:37 UTC: last chance for the previous day
   workflow_dispatch: {}        # "Run workflow" button to start it by hand
 
 permissions:
@@ -39,5 +41,6 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add data/maplestory.db data/last_run.json data/export docs/data/dashboard.json docs/data/insights.json
           git diff --cached --quiet && echo "Nothing new." && exit 0
-          git commit -m "data: snapshot $(date -u +%F)"
+          day=$(python -c "from datetime import datetime, timezone; from tracker.collector import snapshot_day; print(snapshot_day(datetime.now(timezone.utc)))")
+          git commit -m "data: snapshot $day (run $(date -u +%H:%M) UTC)"
           git push

@@ -64,7 +64,7 @@ Notebooks fall back to a clearly labelled **simulated** database until enough re
 
 ```mermaid
 flowchart LR
-    A[Nexon GMS public<br/>ranking API] -->|daily 23:37 UTC: snapshot, neighbours, peers| B[(SQLite<br/>data/maplestory.db)]
+    A[Nexon GMS public<br/>ranking API] -->|daily, several runs: snapshot, neighbours, peers| B[(SQLite<br/>data/maplestory.db)]
     A -->|Thursdays 00:23 UTC: demographics| B
     F[GitHub form / CLI] -->|Culvert| B
     B -->|SQL views| C[python -m tracker export]
@@ -121,14 +121,21 @@ python -m pytest -q
 
 | Workflow | When | What it does |
 |---|---|---|
-| Daily snapshot | every day, **23:37 UTC** (+ backup run at **01:37 UTC**) | 9 leaderboards + neighbours + class peers for every character, then exports |
+| Daily snapshot | every day at **14:37, 17:37, 20:37, 23:37** and **01:37 UTC** — **one snapshot per day** | 9 leaderboards + neighbours + class peers for every character, then exports |
 | Weekly GMS insights | **Thursdays, 00:23 UTC** (+ catch-up passes, see below) | class & world demographics |
 
-GitHub starts scheduled runs on a best-effort basis: they can be late (up to about an hour) and, at the
-busiest times (the start of each hour), dropped altogether. The schedules therefore use off-peak minutes, and
-the daily snapshot has a backup run at 01:37 UTC. A daily run that starts between 00:00 and 03:00 UTC is still
-filed under the previous day (the backup simply refreshes that day's snapshot, or fills it in if the 23:37 run
-never started), so a late start never leaves a gap. The two workflows share one data lock: on Thursdays the weekly job waits
+GitHub starts scheduled runs on a best-effort basis: they can be late (by hours at busy times) or dropped
+altogether, the start of each hour being the worst. Nexon, for its part, refreshes its rankings once a day at a
+time that varies (some time in the afternoon UTC). So the daily job runs **several times a day** at off-peak
+minutes and keeps **one snapshot per day**:
+
+- each run replaces the day's snapshot, so the last run of the day is the one kept;
+- a run that finds nothing new at Nexon (no tracked character changed since the last stored snapshot) writes
+  nothing, skips the exports and commits nothing — so there is never a copy of yesterday's figures filed under
+  today, which would show a false 0 EXP day;
+- a run between 00:00 and 03:00 UTC belongs to the previous day (01:37 is that day's last chance).
+
+Commits are named after the day they belong to, e.g. `data: snapshot 2026-12-08 (run 23:37 UTC)`. The two workflows share one data lock: on Thursdays the weekly job waits
 for the daily snapshot to finish.
 
 **Legion is account-wide.** Nexon's Legion board lists only one character per account (the one that represents
