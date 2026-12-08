@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
     legion_level         INTEGER,
     raid_power           INTEGER,
     rank_legion          INTEGER,
+    legion_from          TEXT,                   -- Legion is account-wide and Nexon only ranks one character
+                                                 -- per account: name of the character it was read from
     achievement_score    INTEGER,
     achievement_tier     INTEGER,
     rank_achievement     INTEGER,
@@ -160,7 +162,7 @@ SNAPSHOT_COLS = [
     "job", "world_id", "rank_overall", "rank_overall_change", "rank_world",
     "rank_world_change", "rank_job", "rank_job_change", "rank_job_world", "rank_job_world_change",
     "exp_week", "rank_week",
-    "exp_month", "rank_month", "legion_level", "raid_power", "rank_legion",
+    "exp_month", "rank_month", "legion_level", "raid_power", "rank_legion", "legion_from",
     "achievement_score", "achievement_tier", "rank_achievement", "fame", "rank_fame",
 ]
 
@@ -181,6 +183,9 @@ def _migrate(conn) -> None:
     for col in ("rank_job_world", "rank_job_world_change"):     # added Dec 2026
         if col not in snap_cols:
             conn.execute(f"ALTER TABLE snapshots ADD COLUMN {col} INTEGER")
+    if "legion_from" not in snap_cols:             # shared Legion (Dec 2026)
+        conn.execute("ALTER TABLE snapshots ADD COLUMN legion_from TEXT")
+        conn.commit()
     demo_cols = {r[1] for r in conn.execute("PRAGMA table_info(demographics)")}
     if "ge_285" not in demo_cols:                  # Lv 285 bracket added (Dec 2026)
         conn.execute("ALTER TABLE demographics ADD COLUMN ge_285 INTEGER")

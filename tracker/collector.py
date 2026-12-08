@@ -137,6 +137,62 @@ def fetch_neighbours(client: NexonClient, snap: dict, around: int = 2) -> list[d
     return out
 
 
+LEGION_FIELDS = ("legion_level", "raid_power", "rank_legion")
+
+
+def account_groups(config: list[dict], worlds: dict[str, int | None]) -> dict[str, list[str]]:
+    """Characters that share a Legion, i.e. the same account on the same world.
+
+    Nexon's rankings do not say which characters belong to which account, so tracked characters on
+    the same region + world are assumed to be one account, unless config gives them different
+    "account" values (set it when you track characters of several accounts on one world).
+    """
+    groups: dict[str, list[str]] = {}
+    for c in config:
+        name = c["name"]
+        key = f'{c.get("region", "eu").lower()}:{worlds.get(name.lower())}:{c.get("account", "")}'
+        groups.setdefault(key, []).append(name)
+    return groups
+
+
+def share_legion(conn, config: list[dict]) -> int:
+    """Copy the Legion of an account's ranked character to its other tracked characters.
+
+    Nexon's Legion board lists one character per account (the one that represents it) and the
+    other boards report 0 for everyone, so only that character gets Legion data. Applied to every
+    snapshot still missing it (past ones too); a group with two ranked characters is ambiguous and
+    left alone — give them different "account" values in the config. Returns rows filled.
+    """
+    worlds = {r[0].lower(): r[1] for r in conn.execute("SELECT name, world_id FROM characters")}
+    filled = 0
+    for members in account_groups(config, worlds).values():
+        if len(members) < 2:
+            continue
+        marks = ",".join("?" * len(members))
+        sources = [r[0] for r in conn.execute(
+            f"SELECT DISTINCT character FROM snapshots WHERE character COLLATE NOCASE IN ({marks}) "
+            f"AND legion_level IS NOT NULL AND legion_from IS NULL", members)]
+        if len(sources) != 1:
+            if len(sources) > 1:
+                log.warning("  Legion: %s are all ranked, set \"account\" in the config to tell them apart",
+                            ", ".join(sources))
+            continue
+        src = sources[0]
+        for target in members:
+            if target.lower() == src.lower():
+                continue
+            cur = conn.execute(
+                f"""UPDATE snapshots SET ({", ".join(LEGION_FIELDS)}, legion_from) =
+                      (SELECT {", ".join("s." + f for f in LEGION_FIELDS)}, s.character FROM snapshots s
+                       WHERE s.character = ? AND s.snapshot_date = snapshots.snapshot_date)
+                    WHERE character = ? COLLATE NOCASE AND legion_level IS NULL
+                      AND EXISTS (SELECT 1 FROM snapshots s WHERE s.character = ?
+                                  AND s.snapshot_date = snapshots.snapshot_date AND s.legion_level IS NOT NULL)""",
+                (src, target, src))
+            filled += cur.rowcount
+    return filled
+
+
 def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = None) -> list[dict]:
     """Collect every configured character and store today's snapshot."""
     now = datetime.now(timezone.utc)
@@ -166,6 +222,9 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = N
                  snap["level"], "MAX" if snap["exp_pct"] is None else f"{snap['exp_pct']:.2f} %", snap["job"],
                  world_name(snap["world_id"]), snap["rank_overall"])
 
+    shared = share_legion(conn, load_config(config_path))
+    if shared:
+        log.info("Legion shared across the account: %s snapshot(s) filled", shared)
     conn.commit()
     conn.close()
     if raw_dump:

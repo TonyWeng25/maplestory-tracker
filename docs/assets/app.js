@@ -339,10 +339,22 @@
     return document.getElementById("repo-link").href.replace(/\/$/, "") + "/actions/workflows/add-character.yml";
   }
 
+  /** Switch character without rebuilding the selectors. Only the part below them is redrawn: an element
+   *  that is recreated, or even detached and re-attached, loses its horizontal scroll on mobile. */
+  function selectCharacter(name) {
+    if (name === state.active) return;
+    state.active = name; setUrl();
+    state.keepSelectors = true;
+    try { render(); } finally { state.keepSelectors = false; }
+    document.querySelectorAll(".char-card[data-c], .mini-chip[data-c]").forEach((b) => {
+      const on = b.dataset.c === state.active;
+      b.classList.toggle("on", on);
+      if (b.classList.contains("char-card")) b.setAttribute("aria-pressed", on);
+    });
+  }
+
   function bindRoster(view) {
-    view.querySelectorAll(".char-card[data-c]").forEach((t) => t.addEventListener("click", () => {
-      state.active = t.dataset.c; setUrl(); render();
-    }));
+    view.querySelectorAll(".char-card[data-c]").forEach((t) => t.addEventListener("click", () => selectCharacter(t.dataset.c)));
     view.querySelectorAll("[data-pin]").forEach((b) => b.addEventListener("click", togglePin));
   }
 
@@ -364,8 +376,8 @@
     const p = Lt.exp_pct ?? 100, region = esc((c.region || "").toUpperCase());
     const span = spanDays(h[0]?.d, h.at(-1)?.d);
 
-    view.innerHTML = `
-      ${roster(chars)}
+    const keep = state.keepSelectors && view.querySelector(".roster");
+    const body = `
       <div class="grid g-hero">
         <section class="card hero reveal" style="--c:${color};--i:1">
           <div class="hero-stage">${sprite(c)}</div>
@@ -387,7 +399,8 @@
             ${tile("EXP / day", counter(pace.reference, "big"), esc(pace.basis || "no history yet"))}
             ${tile("EXP this week", counter(Lt.exp_week, "big"), Lt.rank_week ? `#${int(Lt.rank_week)} weekly ranking` : "Nexon ranking")}
             ${tile("Culvert", lastWeek ? counter(lastWeek.culvert) : "—", lastWeek ? `week of ${dshort(lastWeek.week_start)}` + (prevWeek ? ` · ${deltaPct(lastWeek.culvert, prevWeek.culvert)}` : "") : "enter it weekly")}
-            ${tile("Legion", Lt.legion_level ? counter(Lt.legion_level) : "—", Lt.raid_power ? "raid power " + big(Lt.raid_power) : "")}
+            ${tile("Legion", Lt.legion_level ? counter(Lt.legion_level) : "—", (Lt.raid_power ? "raid power " + big(Lt.raid_power) : "")
+              + (Lt.legion_from ? ` · <span title="Legion is account-wide; Nexon only ranks one character per account">via ${esc(Lt.legion_from)}</span>` : ""))}
           </div>
           <div class="tiles-group"><span class="eyebrow" style="color:var(--cyan)">Rankings</span></div>
           <div class="tiles">
@@ -460,8 +473,13 @@
             <td class="num">${int(r.r_job)}</td><td class="num">${int(r.r_job_world)}</td><td class="num">${int(r.legion)}</td><td class="num">${big(r.raid)}</td></tr>`).join("")}</tbody>
         </table></div>
       </section>`;
-
-    bindRoster(view);
+    if (keep) {      // same selector, new character: replace everything below it
+      [...view.children].forEach((el) => { if (!el.matches(".roster-head, .roster")) el.remove(); });
+      view.insertAdjacentHTML("beforeend", body);
+    } else {
+      view.innerHTML = roster(chars) + body;
+      bindRoster(view);
+    }
     document.getElementById("csv").addEventListener("click", () => downloadCsv(c));
     state.remount = () => { state.remounting = true; mountCharacterCharts(c, color); state.remounting = false; };
     mountCharacterCharts(c, color);
@@ -640,7 +658,7 @@
       document.body.appendChild(el);
       el.addEventListener("click", (e) => {
         const chip = e.target.closest("[data-c]");
-        if (chip) { state.active = chip.dataset.c; setUrl(); render(); }
+        if (chip) selectCharacter(chip.dataset.c);
         if (e.target.closest("[data-pin]")) togglePin();
       });
     }
@@ -657,8 +675,10 @@
     else watchRoster(document.getElementById("view"));
   }
   function watchRoster(view) {
-    if (rosterObserver) rosterObserver.disconnect();
     const bar = miniRoster(), target = view.querySelector(".roster");
+    // Character switch from a selector: the selector and the pinned bar stay as they are (and scrolled)
+    if (state.keepSelectors && rosterObserver && bar.querySelector(".mini-roster-inner")) return;
+    if (rosterObserver) rosterObserver.disconnect();
     bar.classList.remove("show");
     if (!target || state.view !== "characters") return;
     bar.innerHTML = `<div class="mini-roster-inner">${state.data.characters.map((c) => `

@@ -31,7 +31,7 @@ of my class?* and *who plays what at endgame?*
 | Rank **overall**, **in the world**, **in the class** (GMS region) and **in the class within the world** | Nexon rankings | daily |
 | The **2 characters above and below** you on each of those 4 leaderboards | Nexon rankings | daily |
 | EXP gained this week / month | Nexon weekly / monthly ranking | daily |
-| **Legion** level, raid power, rank · **achievement** score · **fame** | Nexon rankings | daily |
+| **Legion** level, raid power, rank (shared by every character of the account, see below) · **achievement** score · **fame** | Nexon rankings | daily |
 | **Class peers**: the ~100 characters ranked around each of yours | Nexon class ranking | daily |
 | **GMS demographics**: Lv 260/270/280/285/290/300 counts per class and world | Nexon class & world rankings | weekly |
 | **Culvert score** | ✍️ entered by hand (no public source) | weekly |
@@ -128,6 +128,13 @@ GitHub starts scheduled runs on a best-effort basis and can be late by a few min
 at busy times. A daily run that starts between 00:00 and 03:00 UTC is still filed under the previous day,
 so a late start never leaves a gap. The two workflows share one data lock: on Thursdays the weekly job waits
 for the daily snapshot to finish.
+
+**Legion is account-wide.** Nexon's Legion board lists only one character per account (the one that represents
+it) and reports 0 for everyone else, so only that character gets Legion data from Nexon. Tracked characters on
+the same region and world are treated as one account: they get the representative's Legion level, raid power and
+rank (the dashboard shows *via <name>*), past snapshots included. If you track characters of **several accounts on
+the same world**, give them an `"account"` value in `config/characters.json` (e.g. `"account": "main"` /
+`"account": "second"`); without it, two ranked characters on one world are ambiguous and nothing is shared.
 
 **How the weekly job copes with Nexon's rate limit.** Nexon answers requests from GitHub's servers much more
 slowly than from a home connection (often 10–20 s per request once it starts refusing). The job therefore:

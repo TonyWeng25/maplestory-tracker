@@ -70,9 +70,10 @@ def pace_and_eta(hist: pd.DataFrame) -> tuple[dict, dict]:
         if not ref or ref <= 0:
             return {"target": target, "exp_left": left, "days": None, "date": None, "reached": False}
         d = left / ref
+        if d >= 365 * 30:                       # beyond 30 years: no date (and no date overflow)
+            return {"target": target, "exp_left": left, "days": round(d, 1), "date": None, "reached": False}
         when = date.fromisoformat(last.snapshot_date) + timedelta(days=round(d))
-        return {"target": target, "exp_left": left, "days": round(d, 1),
-                "date": when.isoformat() if d < 365 * 30 else None, "reached": False}
+        return {"target": target, "exp_left": left, "days": round(d, 1), "date": when.isoformat(), "reached": False}
 
     lvl = int(last.level)
     targets = sorted({min(lvl + 1, 300), *(t for t in (260, 270, 275, 280, 285, 290, 295, 300) if t > lvl)})
@@ -167,7 +168,7 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
             "gained": _clean(r.exp_gained), "per_day": _clean(r.exp_per_day),
             "r_overall": _clean(r.rank_overall), "r_world": _clean(r.rank_world),
             "r_job": _clean(r.rank_job), "r_job_world": _clean(getattr(r, "rank_job_world", None)),
-            "legion": _clean(r.legion_level),
+            "legion": _clean(r.legion_level), "legion_from": _clean(getattr(r, "legion_from", None)),
             "raid": _clean(r.raid_power), "ach": _clean(r.achievement_score),
             "fame": _clean(r.fame), "exp_week": _clean(r.exp_week),
         } for r in hist.itertuples()]

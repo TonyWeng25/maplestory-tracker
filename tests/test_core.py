@@ -365,3 +365,59 @@ def test_lv285_added_to_existing_database(tmp_path, monkeypatch):
     monkeypatch.setattr(nexon, "FINAL_JOBS", ["Hero"])       # a "complete" week = every class counted
     hist = {h["d"]: h for h in export.build_insights(path)["regions"]["eu"]["history"]}
     assert hist["2026-11-26"]["ge_285"] is None and hist["2026-12-03"]["ge_285"] == true[285]
+
+
+# ---------------------------------------------------------------- shared Legion
+def _legion_db(tmp_path, names, legion_of):
+    conn = db.connect(tmp_path / "t.db")
+    for n in names:
+        db.upsert_character(conn, n, "eu", 46, "Solis", "Hero", None, "2026-12-01")
+        for d in ("2026-12-01", "2026-12-02"):
+            db.upsert_snapshot(conn, {"character": n, "snapshot_date": d, "fetched_at": d,
+                                      "level": 280, "total_exp": 1, **legion_of.get(n, {})})
+    return conn
+
+
+def test_legion_is_shared_with_the_other_characters_of_the_account(tmp_path):
+    main = {"legion_level": 10_056, "raid_power": 1_003_036_242, "rank_legion": 589}
+    conn = _legion_db(tmp_path, ["Main", "Alt1", "Alt2"], {"Main": main})
+    cfg = [{"name": n, "region": "eu"} for n in ("main", "Alt1", "alt2")]   # config case does not matter
+    assert collector.share_legion(conn, cfg) == 4                      # 2 alts x 2 days, history included
+    row = conn.execute("SELECT legion_level, raid_power, rank_legion, legion_from FROM snapshots "
+                       "WHERE character='Alt2' AND snapshot_date='2026-12-02'").fetchone()
+    assert tuple(row) == (10_056, 1_003_036_242, 589, "Main")
+    assert conn.execute("SELECT legion_from FROM snapshots WHERE character='Main'").fetchone()[0] is None
+    assert collector.share_legion(conn, cfg) == 0                      # idempotent
+
+
+def test_legion_not_shared_across_accounts(tmp_path):
+    a = {"legion_level": 9_000, "raid_power": 1, "rank_legion": 900}
+    b = {"legion_level": 7_000, "raid_power": 2, "rank_legion": 2_000}
+    # Two ranked characters on one world = two accounts: ambiguous without "account", left alone
+    conn = _legion_db(tmp_path, ["A", "B", "Alt"], {"A": a, "B": b})
+    cfg = [{"name": n} for n in ("A", "B", "Alt")]
+    assert collector.share_legion(conn, cfg) == 0
+    # With "account" in the config, each alt follows its own account
+    cfg = [{"name": "A", "account": "one"}, {"name": "B", "account": "two"}, {"name": "Alt", "account": "two"}]
+    assert collector.share_legion(conn, cfg) == 2
+    assert conn.execute("SELECT DISTINCT legion_level FROM snapshots WHERE character='Alt'").fetchone()[0] == 7_000
+
+
+def test_legion_column_added_to_existing_database(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE snapshots (character TEXT NOT NULL, snapshot_date TEXT NOT NULL, "
+                "fetched_at TEXT NOT NULL, level INTEGER, PRIMARY KEY (character, snapshot_date))")
+    old.commit(); old.close()
+    assert "legion_from" in {r[1] for r in db.connect(path).execute("PRAGMA table_info(snapshots)")}
+
+
+def test_eta_far_away_has_no_date():
+    """A very slow pace used to overflow the date computation (thousands of years)."""
+    import pandas as pd
+    from tracker import export
+    hist = pd.DataFrame([{"snapshot_date": "2026-12-01", "level": 200, "exp": 0, "total_exp": 1_000, "exp_week": None},
+                         {"snapshot_date": "2026-12-02", "level": 200, "exp": 0, "total_exp": 3_000, "exp_week": None}])
+    pace, eta = export.pace_and_eta(hist)
+    assert eta["next_level"]["date"] is None and eta["next_level"]["days"] > 365 * 30
