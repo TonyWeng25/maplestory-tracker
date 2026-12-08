@@ -5,8 +5,12 @@ name: Daily snapshot
 
 on:
   schedule:
-    - cron: "55 23 * * *"     # every day at 23:55 UTC. GitHub may start it late: a run before 03:00 UTC
-                              # is still filed under the previous day (see tracker/collector.py: snapshot_day)
+    # GitHub may delay scheduled runs at busy times, the start of each hour above all, and can even drop
+    # them: so off-peak minutes, plus a backup run. Any run before 03:00 UTC is filed under the previous
+    # day (tracker/collector.py: snapshot_day), so the backup refreshes the same day's snapshot, or fills
+    # it in if the 23:37 run never started.
+    - cron: "37 23 * * *"     # every day at 23:37 UTC
+    - cron: "37 1 * * *"      # backup, 01:37 UTC (same day as the 23:37 run)
   workflow_dispatch: {}        # "Run workflow" button to start it by hand
 
 permissions:

@@ -16,15 +16,15 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config" / "characters.json"
 
 
-LATE_RUN_HOURS = 3     # a scheduled 23:55 run that GitHub starts after midnight still belongs to "yesterday"
+LATE_RUN_HOURS = 3     # a 23:37 run started after midnight, or the 01:37 backup, still belongs to "yesterday"
 
 
 def snapshot_day(now: datetime) -> date:
     """Day a snapshot is filed under (UTC).
 
-    The daily job is scheduled at 23:55 UTC, but GitHub can start scheduled runs late (up to ~1 h at
-    busy times). A run between 00:00 and 03:00 UTC is therefore filed under the previous day, so a late
-    start never creates a gap followed by a duplicate.
+    The daily job is scheduled at 23:37 UTC with a backup run at 01:37 UTC, and GitHub can start
+    scheduled runs late (up to ~1 h at busy times). A run between 00:00 and 03:00 UTC is therefore filed
+    under the previous day, so a late start never creates a gap followed by a duplicate.
     """
     now = now.astimezone(timezone.utc)
     return (now - timedelta(days=1)).date() if now.hour < LATE_RUN_HOURS else now.date()

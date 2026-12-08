@@ -8,9 +8,10 @@ name: Weekly GMS insights
 
 on:
   schedule:
-    - cron: "0 0 * * 4"          # Thursdays at 00:00 UTC (queued behind the daily snapshot, same data lock)
-    - cron: "0 6,12,18 * * 4"    # catch-up passes: resume if the first pass ran out of time
-    - cron: "0 6,18 * * 5"
+    # Off-peak minutes: GitHub delays or drops scheduled runs at the start of busy hours
+    - cron: "23 0 * * 4"         # Thursdays at 00:23 UTC (queued behind the daily snapshot, same data lock)
+    - cron: "23 6,12,18 * * 4"   # catch-up passes: resume if the first pass ran out of time
+    - cron: "23 6,18 * * 5"
   workflow_dispatch: {}
 
 permissions:

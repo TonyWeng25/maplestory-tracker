@@ -64,8 +64,8 @@ Notebooks fall back to a clearly labelled **simulated** database until enough re
 
 ```mermaid
 flowchart LR
-    A[Nexon GMS public<br/>ranking API] -->|daily 23:55 UTC: snapshot, neighbours, peers| B[(SQLite<br/>data/maplestory.db)]
-    A -->|Thursdays 00:00 UTC: demographics| B
+    A[Nexon GMS public<br/>ranking API] -->|daily 23:37 UTC: snapshot, neighbours, peers| B[(SQLite<br/>data/maplestory.db)]
+    A -->|Thursdays 00:23 UTC: demographics| B
     F[GitHub form / CLI] -->|Culvert| B
     B -->|SQL views| C[python -m tracker export]
     C --> D[docs/data/*.json<br/>→ GitHub Pages dashboard]
@@ -121,12 +121,14 @@ python -m pytest -q
 
 | Workflow | When | What it does |
 |---|---|---|
-| Daily snapshot | every day, **23:55 UTC** | 9 leaderboards + neighbours + class peers for every character, then exports |
-| Weekly GMS insights | **Thursdays, 00:00 UTC** (+ catch-up passes, see below) | class & world demographics |
+| Daily snapshot | every day, **23:37 UTC** (+ backup run at **01:37 UTC**) | 9 leaderboards + neighbours + class peers for every character, then exports |
+| Weekly GMS insights | **Thursdays, 00:23 UTC** (+ catch-up passes, see below) | class & world demographics |
 
-GitHub starts scheduled runs on a best-effort basis and can be late by a few minutes (rarely up to an hour)
-at busy times. A daily run that starts between 00:00 and 03:00 UTC is still filed under the previous day,
-so a late start never leaves a gap. The two workflows share one data lock: on Thursdays the weekly job waits
+GitHub starts scheduled runs on a best-effort basis: they can be late (up to about an hour) and, at the
+busiest times (the start of each hour), dropped altogether. The schedules therefore use off-peak minutes, and
+the daily snapshot has a backup run at 01:37 UTC. A daily run that starts between 00:00 and 03:00 UTC is still
+filed under the previous day (the backup simply refreshes that day's snapshot, or fills it in if the 23:37 run
+never started), so a late start never leaves a gap. The two workflows share one data lock: on Thursdays the weekly job waits
 for the daily snapshot to finish.
 
 **Legion is account-wide.** Nexon's Legion board lists only one character per account (the one that represents
@@ -143,7 +145,7 @@ slowly than from a home connection (often 10–20 s per request once it starts r
   (about 21 the very first week, when there is nothing to start from);
 - slows down by itself when Nexon refuses requests (up to 6 s between requests), and speeds up again after 25 clean ones;
 - works in **passes of at most 90 minutes**, saving each class as soon as it is counted. Demographics are filed
-  under the week's Thursday, and **catch-up passes** (Thursday 06:00, 12:00, 18:00, Friday 06:00, 18:00 UTC)
+  under the week's Thursday, and **catch-up passes** (Thursday 06:23, 12:23, 18:23, Friday 06:23, 18:23 UTC)
   resume where the previous one stopped. A pass that finds the week complete stops after a few seconds and
   commits nothing.
 
