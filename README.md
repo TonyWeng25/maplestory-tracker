@@ -135,8 +135,31 @@ minutes and keeps **one snapshot per day**:
   today, which would show a false 0 EXP day;
 - a run between 00:00 and 03:00 UTC belongs to the previous day (01:37 is that day's last chance).
 
-Commits are named after the day they belong to, e.g. `data: snapshot 2026-12-08 (run 23:37 UTC)`. The two workflows share one data lock: on Thursdays the weekly job waits
-for the daily snapshot to finish.
+Commits are named after the day they belong to, e.g. `data: snapshot 2026-12-08 (run 23:37 UTC)`. The workflows
+share one data lock: on Thursdays the weekly job waits for the daily snapshot to finish.
+
+### Reliable schedule with an external trigger (recommended)
+
+On a small repository, GitHub drops most scheduled runs or starts them hours late. A free external scheduler
+can start the workflows on time through the GitHub API — exactly like the *Run workflow* button. The schedules
+above stay as a backup (a duplicate run finds nothing new and commits nothing).
+
+1. **Token** — GitHub → *Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+   Generate new token*: repository access **Only select repositories → maplestory-tracker**, permission
+   **Repository permissions → Actions: Read and write**, nothing else. Copy it (shown once). Note its expiry date.
+2. **Scheduler** — on [cron-job.org](https://cron-job.org) (free), create a job per workflow:
+
+   | | Daily snapshot | Weekly GMS insights |
+   |---|---|---|
+   | URL | `https://api.github.com/repos/<user>/maplestory-tracker/actions/workflows/daily.yml/dispatches` | `…/workflows/weekly-insights.yml/dispatches` |
+   | Schedule (UTC) | every day at 14:37, 17:37, 20:37, 23:37, 01:37 | Thursday 00:23, 06:23, 12:23, 18:23 |
+   | Method / body | `POST` · `{"ref":"main"}` | `POST` · `{"ref":"main"}` |
+   | Headers | `Accept: application/vnd.github+json` · `Authorization: Bearer <token>` · `X-GitHub-Api-Version: 2022-11-28` · `Content-Type: application/json` | same |
+
+   A successful call answers **HTTP 204** and a run appears in the Actions tab.
+3. Before the token expires, generate a new one and paste it in both jobs.
+
+The token can only start, cancel and read workflow runs of this repository: it cannot change the code or data.
 
 **Legion is account-wide.** Nexon's Legion board lists only one character per account (the one that represents
 it) and reports 0 for everyone else, so only that character gets Legion data from Nexon. Tracked characters on
@@ -163,7 +186,7 @@ an annotation explains a yellow (incomplete, the next pass resumes) or red (bloc
 
 | Task | How |
 |---|---|
-| Enter the weekly **Culvert score** | *Actions → Weekly entry → Run workflow* (works from the GitHub mobile app) |
+| Enter the weekly **Culvert score** | on the dashboard: type it in the Culvert card → **Record on GitHub** opens a pre-filled form → click **Create**. The *Culvert entry* workflow records it, refreshes the site (about a minute), replies and closes the issue. Or *Actions → Weekly entry → Run workflow* |
 | Track a **new character** | *Actions → Add a character → Run workflow* — the name is checked against the rankings first |
 | Stop tracking a character | remove its line from `config/characters.json` |
 

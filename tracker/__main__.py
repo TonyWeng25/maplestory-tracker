@@ -139,6 +139,64 @@ def cmd_weekly(a):
     return 0
 
 
+def parse_score(text: str) -> int:
+    """Culvert score as typed by a person: "160000", "160,000", "160 000", "160k", "1.2M"."""
+    t = (text or "").strip().lower().replace(",", "").replace(" ", "").replace("\u202f", "").replace("_", "")
+    mult = 1
+    if t.endswith(("k", "m")):
+        mult, t = (1_000 if t[-1] == "k" else 1_000_000), t[:-1]
+    try:
+        raw = float(t) * mult
+    except ValueError:
+        raise ValueError(f"'{text}' is not a score") from None
+    value = round(raw)
+    if abs(raw - value) > 1e-6 or not 0 <= value <= 10_000_000:   # 1.15M -> 1150000, 160.5 -> refused
+        raise ValueError(f"'{text}' is not a plausible Culvert score")
+    return value
+
+
+def parse_issue_form(body: str) -> dict:
+    """Fields of a GitHub issue form: '### Label' headings, each followed by its value."""
+    fields, label = {}, None
+    for line in (body or "").splitlines():
+        if line.startswith("### "):
+            label = line[4:].strip().lower()
+            fields[label] = ""
+        elif label is not None and line.strip():
+            fields[label] = (fields[label] + "\n" + line.strip()).strip()
+    return {k: ("" if v == "_No response_" else v) for k, v in fields.items()}
+
+
+def cmd_issue_entry(a):
+    """Record a Culvert score sent with the dashboard's pre-filled GitHub form (issue body in $ISSUE_BODY).
+    Writes a one-line result to $GITHUB_OUTPUT (message=...) for the reply on the issue."""
+    f = parse_issue_form(os.environ.get("ISSUE_BODY", ""))
+    out = os.environ.get("GITHUB_OUTPUT")
+
+    def reply(msg: str, code: int) -> int:
+        logging.info(msg) if code == 0 else logging.error(msg)
+        if out:
+            with open(out, "a", encoding="utf-8") as fh:
+                fh.write(f"message={msg}\n")
+        return code
+
+    try:
+        score = parse_score(f.get("culvert score", ""))
+        week = f.get("week (any day of it)", "") or None
+        if week:
+            date.fromisoformat(week)
+    except ValueError as exc:
+        return reply(f"❌ Not recorded: {exc}.", 1)
+
+    class Args:
+        db, character, culvert, note = a.db, f.get("character", ""), score, None
+    Args.week = week
+    if cmd_weekly(Args) != 0:
+        return reply(f"❌ Not recorded: '{Args.character}' is not a tracked character.", 1)
+    start = db.week_start(date.fromisoformat(week) if week else datetime.now(timezone.utc).date())
+    return reply(f"✅ Recorded: {Args.character} · Culvert {score:,} · week of {start} (Thursday).", 0)
+
+
 def cmd_add_character(a):
     cfg_path = collector.CONFIG
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -207,6 +265,8 @@ def main(argv=None):
     w.add_argument("--week", help="any day of the target week (default: current week)")
     w.add_argument("--note")
     w.set_defaults(fn=cmd_weekly)
+    sub.add_parser("issue-entry", help="record a Culvert score from the GitHub form ($ISSUE_BODY)") \
+        .set_defaults(fn=cmd_issue_entry)
     ac = sub.add_parser("add-character")
     ac.add_argument("name")
     ac.add_argument("--region", default="eu", choices=["eu", "na"])

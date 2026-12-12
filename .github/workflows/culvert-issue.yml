@@ -1,0 +1,54 @@
+# Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+# Culvert entry from the dashboard: the "Record" button opens the Culvert issue form pre-filled; creating the
+# issue starts this workflow, which records the score, refreshes the site, replies and closes the issue.
+# Only issues opened by the repository owner are processed (the repository is public).
+name: Culvert entry
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: tracker-data
+  cancel-in-progress: false
+
+jobs:
+  record:
+    if: startsWith(github.event.issue.title, '[Culvert]') && github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Record
+        id: record
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}     # passed as data, never pasted into the script
+        run: |
+          python -m tracker issue-entry
+          python -m tracker export
+      - name: Commit
+        run: |
+          git config user.name  "maple-tracker-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/maplestory.db data/export docs/data/dashboard.json docs/data/insights.json
+          git diff --cached --quiet && exit 0
+          git commit -m "data: Culvert entry (issue #${{ github.event.issue.number }})"
+          git push
+      - name: Reply and close
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ steps.record.outputs.message }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue comment "$NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "${MESSAGE:-❌ Not recorded: see the workflow run for details.}"
+          gh issue close "$NUMBER" --repo "$GITHUB_REPOSITORY"

@@ -334,6 +334,58 @@
         <div class="char-info"><b>Add a character</b><small>Opens the GitHub form</small></div>
       </a></section>`;
   }
+  // ------------------------------------------------------------------ Culvert entry (pre-filled GitHub form)
+  /** Thursday starting the current GMS week (UTC), as YYYY-MM-DD. */
+  function gmsWeek(d = new Date()) {
+    const day = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+    day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() - 4 + 7) % 7));
+    return day.toISOString().slice(0, 10);
+  }
+  /** Score as typed: "160000", "160,000", "160 000", "160k", "1.2M" (same rules as the workflow). */
+  function parseScore(text) {
+    let t = String(text || "").trim().toLowerCase().replace(/[,\s\u202f_]/g, "");
+    let mult = 1;
+    if (/[km]$/.test(t)) { mult = t.endsWith("k") ? 1e3 : 1e6; t = t.slice(0, -1); }
+    const raw = Number(t) * mult, v = Math.round(raw);
+    return t !== "" && Number.isFinite(raw) && Math.abs(raw - v) < 1e-6 && v >= 0 && v <= 1e7 ? v : null;
+  }
+  function culvertForm(c) {
+    const week = gmsWeek(), cur = (c.weekly || []).find((x) => x.week_start === week && x.culvert !== null);
+    const live = state.source !== "demo";
+    return `<form class="cv-form" data-cv-form novalidate>
+      <label for="cv-in">This week <small>· from Thu ${dshort(week)}</small></label>
+      <div class="cv-row">
+        <input id="cv-in" class="gi" inputmode="numeric" autocomplete="off" placeholder="${cur ? int(cur.culvert) : "e.g. 160,000"}"
+          aria-describedby="cv-msg" ${live ? "" : "disabled"}>
+        <button class="btn primary" type="submit" ${live ? "" : "disabled"}>${cur ? "Update" : "Record"} on GitHub ↗</button>
+      </div>
+      <p class="cv-msg" id="cv-msg" data-cv-msg>${!live ? "Demo data: switch to Live to record a score."
+        : cur ? `Recorded this week: <b>${int(cur.culvert)}</b>. A new score replaces it.`
+        : "Opens a pre-filled GitHub form: click <b>Create</b>, the score shows up here about a minute later."}</p>
+    </form>`;
+  }
+  function bindCulvertForm(c) {
+    const form = document.querySelector("[data-cv-form]");
+    if (!form) return;
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const input = form.querySelector("input"), msg = form.querySelector("[data-cv-msg]");
+      const score = parseScore(input.value);
+      if (score === null) {
+        input.setAttribute("aria-invalid", "true");
+        msg.textContent = "Type a score such as 160000, 160,000 or 160k.";
+        input.focus();
+        return;
+      }
+      input.removeAttribute("aria-invalid");
+      const week = gmsWeek(), u = new URL(ADD_URL().replace(/\/actions\/workflows\/.*$/, "/issues/new"));
+      Object.entries({ template: "culvert.yml", title: `[Culvert] ${c.name} · ${score} · week of ${week}`,
+        character: c.name, culvert: String(score), week }).forEach(([k, v]) => u.searchParams.set(k, v));
+      window.open(u.toString(), "_blank", "noopener");
+      msg.innerHTML = `GitHub form opened for <b>${int(score)}</b>: click <b>Create</b> there to record it.`;
+    });
+  }
+
   /** "Add a character" GitHub Actions form of this repository (derived from the Pages address). */
   function ADD_URL() {
     return document.getElementById("repo-link").href.replace(/\/$/, "") + "/actions/workflows/add-character.yml";
@@ -447,7 +499,8 @@
       <div class="grid g-21 section">
         <section class="card reveal" style="--i:7">
           <h2>Culvert score</h2>
-          <p class="hint">Weekly (weeks start on Thursday, the GMS reset), entered by hand (GitHub form or <code>python -m tracker weekly</code>) · shows at least the last 8 weeks</p>
+          <p class="hint">Weekly (weeks start on Thursday, the GMS reset), entered by hand · shows at least the last 8 weeks</p>
+          ${culvertForm(c)}
           <div class="chart"><canvas id="ch-culvert"></canvas></div>
         </section>
         <section class="card reveal" style="--i:8">
@@ -485,6 +538,7 @@
     mountCharacterCharts(c, color);
     mountBenchmark(c, color);
     mountGoals(c);
+    bindCulvertForm(c);
     watchRoster(view);
   }
 

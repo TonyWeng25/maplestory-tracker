@@ -1,0 +1,27 @@
+# Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+# Culvert score form. The dashboard opens it pre-filled (character, score, week): click "Create" and the
+# "Culvert entry" workflow records the score, refreshes the site, replies and closes the issue.
+name: Culvert score
+description: Record the Culvert score of a character for a week (weeks start on Thursday)
+title: "[Culvert] "
+labels: ["culvert"]
+body:
+  - type: input
+    id: character
+    attributes:
+      label: Character
+      description: Exact name of a tracked character
+    validations:
+      required: true
+  - type: input
+    id: culvert
+    attributes:
+      label: Culvert score
+      description: "e.g. 160000, 160,000 or 160k"
+    validations:
+      required: true
+  - type: input
+    id: week
+    attributes:
+      label: Week (any day of it)
+      description: "YYYY-MM-DD — empty = the current week (Thursday to Wednesday)"

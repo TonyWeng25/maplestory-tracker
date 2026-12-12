@@ -348,6 +348,16 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
 /* ------------------------------------------------------------ charts */
 .chart { position: relative; height: 270px; }
 .chart canvas[hidden] { display: none; }
+/* Culvert entry: score -> pre-filled GitHub form */
+.cv-form { margin: 4px 0 14px; padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: 14px; }
+.cv-form label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 8px; }
+.cv-form label small { color: var(--text-secondary); font-weight: 600; }
+.cv-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.cv-row .gi { flex: 1 1 140px; min-width: 0; text-align: left; font-variant-numeric: tabular-nums; }
+.cv-row .gi[aria-invalid="true"] { border-color: var(--danger, #e5484d); }
+.cv-row .btn { flex: none; }
+.cv-row .btn:disabled, .cv-row .gi:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+.cv-msg { margin: 8px 0 0; font-size: 12.5px; color: var(--text-secondary); }
 table.worlds td small { display: block; color: var(--text-secondary); font-size: 11.5px; font-weight: 500; }
 table.worlds tr.on td { background: rgba(255, 138, 61, .08); }
 table.worlds tr.on td:first-child { color: var(--maple-1); font-weight: 700; }

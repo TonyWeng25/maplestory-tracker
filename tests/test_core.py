@@ -2,6 +2,8 @@
 """Run with: python -m pytest -q"""
 
 import json
+
+import pytest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -540,3 +542,50 @@ def test_update_skips_exports_when_nothing_is_new(tmp_path, monkeypatch):
     assert cli.cmd_update(A()) == 0 and exported == []
     monkeypatch.setattr(collector, "collect", lambda *a, **k: [{"stored": True}])
     assert cli.cmd_update(A()) == 0 and exported == [2, 1]
+
+
+# ---------------------------------------------------------------- Culvert entry from the dashboard (issue form)
+ISSUE_BODY = """### Character
+
+saffronyx
+
+### Culvert score
+
+160,500
+
+### Week (any day of it)
+
+_No response_
+"""
+
+
+def test_issue_form_is_parsed():
+    from tracker.__main__ import parse_issue_form, parse_score
+    f = parse_issue_form(ISSUE_BODY)
+    assert f == {"character": "saffronyx", "culvert score": "160,500", "week (any day of it)": ""}
+    assert [parse_score(x) for x in ("160000", "160 000", "160k", "1.15M")] == [160_000, 160_000, 160_000, 1_150_000]
+    for bad in ("", "abc", "160.5", "-1", "99M"):
+        with pytest.raises(ValueError):
+            parse_score(bad)
+
+
+def test_issue_entry_records_the_score(tmp_path, monkeypatch):
+    from tracker.__main__ import cmd_issue_entry
+    conn = db.connect(tmp_path / "t.db")
+    db.upsert_character(conn, "Saffronyx", "eu", 46, "Solis", "Night Lord", None, "2026-12-01")
+    conn.commit(); conn.close()
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+
+    class A:
+        db = tmp_path / "t.db"
+    monkeypatch.setenv("ISSUE_BODY", ISSUE_BODY.replace("_No response_", "2026-12-12"))
+    assert cmd_issue_entry(A()) == 0
+    row = db.connect(tmp_path / "t.db").execute("SELECT character, week_start, culvert FROM weekly_manual").fetchone()
+    assert tuple(row) == ("Saffronyx", "2026-12-10", 160_500)
+    assert "Recorded" in out.read_text() and "2026-12-10" in out.read_text()
+
+    monkeypatch.setenv("ISSUE_BODY", ISSUE_BODY.replace("160,500", "lots"))
+    assert cmd_issue_entry(A()) == 1 and "Not recorded" in out.read_text().splitlines()[-1]
+    monkeypatch.setenv("ISSUE_BODY", ISSUE_BODY.replace("saffronyx", "Nobody"))
+    assert cmd_issue_entry(A()) == 1 and "not a tracked character" in out.read_text().splitlines()[-1]
