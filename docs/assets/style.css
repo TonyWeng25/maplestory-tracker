@@ -445,6 +445,9 @@ table.goals td:first-child { white-space: nowrap; }
 .gauge .center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
 .gauge .center b { font: 800 44px/1 "Bricolage Grotesque", Manrope, system-ui, sans-serif; letter-spacing: -.03em; display: block; }
 .gauge .center small { color: var(--text-secondary); font-size: 12px; }
+.gauge .center .g-lead { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; }
+.gauge .center b { margin-bottom: 4px; }
+.gauge .center .g-place { color: var(--text-primary); font-weight: 700; }
 .bench-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
 @media (max-width: 760px) { .bench-tiles { grid-template-columns: repeat(2, 1fr); } }
 

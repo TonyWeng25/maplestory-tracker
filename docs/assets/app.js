@@ -106,6 +106,24 @@
     const b = e.target.closest("[data-range]");
     if (b) setRange(Number(b.dataset.range));
   });
+  /** Level axis (level + EXP% / 100): never narrower than 4% of a level, so a slow day does not look like a
+   *  cliff. Small ranges get a fixed 0.01 (1% EXP) grid, e.g. 285.71 · 285.72 · … · 285.75; wider ranges keep
+   *  Chart.js's automatic ticks. */
+  const LEVEL_MIN_SPAN = 0.04;
+  function levelAxis(o, ys) {
+    const v = ys.filter(Number.isFinite);
+    if (!v.length) return o;
+    const dMin = Math.min(...v), dMax = Math.max(...v);
+    if (dMax - dMin >= LEVEL_MIN_SPAN) return o;
+    const r2 = (x) => Math.round(x * 100) / 100;
+    let lo = Math.floor(((dMin + dMax) / 2 - LEVEL_MIN_SPAN / 2) * 100 + 1e-9) / 100, hi = r2(lo + LEVEL_MIN_SPAN);
+    if (hi < dMax) { hi = Math.ceil(dMax * 100 - 1e-9) / 100; lo = r2(hi - LEVEL_MIN_SPAN); }
+    if (lo > dMin) { lo = Math.floor(dMin * 100 + 1e-9) / 100; }
+    Object.assign(o.scales.y, { min: lo, max: hi });
+    Object.assign(o.scales.y.ticks, { stepSize: 0.01, maxTicksLimit: 8 });
+    return o;
+  }
+
   /** Pin a time axis to the window, so every chart of the view shows the same dates. */
   function clampX(o, w) {
     if (w && w.from < w.to) Object.assign(o.scales.x, { min: w.from, max: w.to });
@@ -113,7 +131,8 @@
   }
 
   // ------------------------------------------------------------------ count-up animation
-  const FMT = { big, int, lvl: (v) => "Lv " + Math.round(v), pct2: (v) => nf2.format(v) + "%", ord: (v) => ordinal(Math.round(v)) };
+  const FMT = { big, int, lvl: (v) => "Lv " + Math.round(v), pct2: (v) => nf2.format(v) + "%", pct0: (v) => Math.round(v) + "%",
+    ord: (v) => ordinal(Math.round(v)) };
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   function countUp(root) {
     root.querySelectorAll("[data-count]").forEach((el) => {
@@ -551,10 +570,10 @@
     const pts = (key) => h.map((r) => ({ x: r.d, y: r[key] })).filter((q) => q.y !== null && q.y !== undefined);
 
     mount("ch-level", { type: "line", data: { datasets: [line("Level", color, pts("lvl_dec"), { fill: "start", backgroundColor: gradientFill(color) })] },
-      options: clampX(baseOptions({ yFmt: (v) => nf2.format(v), tip: (ctx) => {
+      options: levelAxis(clampX(baseOptions({ yFmt: (v) => nf2.format(v), tip: (ctx) => {
         const r = h.find((x) => x.d === ctx.raw.x);
         return ` Lv ${r.lvl} · ${r.pct === null ? "MAX" : nf2.format(r.pct) + "%"}`;
-      } }), w) }, { timed: true, empty: emptyRange });
+      } }), w), h.map((r) => r.lvl_dec)) }, { timed: true, empty: emptyRange });
 
     // 7-day average computed on the whole history, so it is right from the first day of the window
     const roll = rolling(all.map((r) => r.per_day), 7), avg = new Map(all.map((r, i) => [r.d, roll[i]]));
@@ -789,13 +808,16 @@
         <p class="hint" style="margin-top:8px">Collecting class peers${b && b.since ? ` since ${date(b.since)}` : ""}: the first comparison appears after two daily captures.</p></section>`;
     }
     const circ = 2 * Math.PI * 80, off = circ * (1 - b.percentile / 100);
+    // Your place among you + the peers, by EXP per day (1 = fastest)
+    const place = 1 + (b.values || []).filter((v) => v > b.yours).length, field = (b.values || []).length + 1;
     return `<section class="card section reveal" style="--i:5">
       <div class="card-head"><div>${head}<p class="hint">EXP gained per day from ${date(b.start)} to ${date(b.end)} (${b.days} day${b.days > 1 ? "s" : ""}), ${b.n} peers</p></div></div>
       <div class="bench">
         <div class="gauge">
           <svg viewBox="0 0 190 190"><circle class="track" cx="95" cy="95" r="80" fill="none" stroke-width="16"/>
             <circle class="fill" cx="95" cy="95" r="80" fill="none" stroke-width="16" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" data-off="${off}"/></svg>
-          <div class="center"><div><b class="num">${counter(b.percentile, "ord")}</b><small>percentile<br>faster than ${pct(b.percentile, 0)}</small></div></div>
+          <div class="center"><div><small class="g-lead">Faster than</small><b class="num">${counter(b.percentile, "pct0")}</b>
+            <small>of ${int(b.n)} ${esc(c.job)}s<br><span class="g-place">#${int(place)} of ${int(field)} by EXP / day</span></small></div></div>
         </div>
         <div>
           <div class="bench-tiles">
@@ -876,14 +898,14 @@
       <section class="card section reveal" style="--i:3">
         <h2>Summary</h2>
         <div class="tbl-wrap"><table>
-          <thead><tr><th>Character</th><th>Class</th><th>World</th><th>Level</th><th>EXP %</th><th>EXP / day</th><th>Next level</th><th>Overall</th><th>Class</th><th>Class pctl.</th><th>Culvert</th></tr></thead>
+          <thead><tr><th>Character</th><th>Class</th><th>World</th><th>Level</th><th>EXP %</th><th>EXP / day</th><th>Next level</th><th>Overall</th><th>Class</th><th title="Share of the ~100 class peers ranked around this character that gain less EXP per day">Faster than</th><th>Culvert</th></tr></thead>
           <tbody>${chars.map((c) => {
             const Lt = c.latest, w = [...(c.weekly || [])].reverse().find((x) => x.culvert !== null), b = c.benchmark;
             return `<tr><td><i class="sw" style="background:${colorOf(c._i)}"></i><b>${esc(c.name)}</b></td>
               <td>${esc(c.job)}</td><td>${esc(c.world_name)}</td><td class="num">${Lt.level}</td><td class="num">${Lt.exp_pct === null ? "MAX" : nf2.format(Lt.exp_pct)}</td>
               <td class="num">${big(c.pace.reference)}</td><td class="num">${c.eta.next_level.date ? date(c.eta.next_level.date) : "—"}</td>
               <td class="num">${int(Lt.rank_overall)}</td><td class="num">${int(Lt.rank_job)}</td>
-              <td class="num">${b && b.status === "ok" ? ordinal(Math.round(b.percentile)) : "—"}</td><td class="num">${w ? int(w.culvert) : "—"}</td></tr>`;
+              <td class="num">${b && b.status === "ok" ? `${Math.round(b.percentile)}% of peers` : "—"}</td><td class="num">${w ? int(w.culvert) : "—"}</td></tr>`;
           }).join("")}</tbody>
         </table></div>
       </section>`;
@@ -898,7 +920,8 @@
     const emptyRange = "No snapshot in this date range.";
     mount("cmp-level", { type: "line", data: { datasets: chars.map((c) =>
       line(c.name, colorOf(c._i), c.history.filter((r) => within(w, r.d)).map((r) => ({ x: r.d, y: r.lvl_dec })))) },
-      options: clampX(baseOptions({ yFmt: (v) => nf1.format(v) }), w) }, { timed: true, empty: emptyRange });
+      options: levelAxis(clampX(baseOptions({ yFmt: (v) => nf2.format(v) }), w),
+        chars.flatMap((c) => c.history.filter((r) => within(w, r.d)).map((r) => r.lvl_dec))) }, { timed: true, empty: emptyRange });
 
     // EXP gained over the last N days: latest total minus the total N days earlier (or the first snapshot)
     const days = state.range, gained = chars.map((c) => {
