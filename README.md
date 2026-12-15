@@ -33,7 +33,7 @@ of my class?* and *who plays what at endgame?*
 | EXP gained this week / month | Nexon weekly / monthly ranking | daily |
 | **Legion** level, raid power, rank (shared by every character of the account, see below) · **achievement** score · **fame** | Nexon rankings | daily |
 | **Class peers**: the ~100 characters ranked around each of yours | Nexon class ranking | daily |
-| **GMS demographics**: Lv 260/270/280/285/290/300 counts per class and world | Nexon class & world rankings | weekly |
+| **GMS demographics**: Lv 260/270/280/285/290/295/300 counts per class and world | Nexon class & world rankings | weekly |
 | **Culvert score** | ✍️ entered by hand (no public source) | weekly |
 
 ## Dashboard
@@ -48,7 +48,8 @@ of my class?* and *who plays what at endgame?*
   history so far are dimmed (they show the same as *All*). The weekly Culvert chart always shows at least 8 weeks.
 - **Compare** — EXP per day of every character on one chart, each one's share of the period's EXP (doughnut),
   Culvert per week side by side (grouped bars) and a summary table; the period selector can be **pinned**.
-- **GMS Insights** — endgame population per class and world, with a level-threshold selector.
+- **GMS Insights** — endgame population per class and world (Lv 260+ to 300), with a level selector that can be
+  **pinned**, and the change since the previous week (▲ ▼) on every count, plus the classes that moved most.
 - Light / dark theme, phone layout, demo mode with simulated data.
 
 ## Analysis notebooks
@@ -217,7 +218,7 @@ summary table of the run shows how many seconds each request took; above ~10 s, 
 | `rank_neighbors` | 1 / character / board / rank / day | the 2 characters above and below on each leaderboard |
 | `weekly_manual` | 1 / character / week | Culvert score, note (week = Thursday to Wednesday, like the GMS weekly reset) |
 | `class_peers` | 1 / peer / day | the ~100 class-leaderboard neighbours of each character |
-| `demographics` | 1 / class or world / week | ranked characters and Lv 260/270/280/285/290/300 counts |
+| `demographics` | 1 / class or world / week | ranked characters and Lv 260/270/280/285/290/295/300 counts |
 | `v_progress` | 1 / character / day | + `level_decimal`, `exp_gained`, `exp_per_day` (`LAG` window functions) |
 | `v_peer_gains` | 1 / peer / day | peers' EXP gained between two captures |
 | `v_latest`, `v_level_ups` | — | latest snapshot, first day of each level |

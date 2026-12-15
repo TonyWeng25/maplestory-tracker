@@ -222,19 +222,24 @@ def build_insights(db_path=db.DEFAULT_DB) -> dict:
     tracked = pd.read_sql_query("SELECT DISTINCT job, region FROM characters", conn)
     conn.close()
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "regions": {}}
-    cols = ["total", "ge_260", "ge_270", "ge_280", "ge_285", "ge_290", "ge_300"]
+    cols = ["total", "ge_260", "ge_270", "ge_280", "ge_285", "ge_290", "ge_295", "ge_300"]
     for region, d in demo.groupby("region"):
         n_jobs = d[d.scope == "job"].groupby("snapshot_date").key.nunique()
         complete = sorted(n_jobs[n_jobs >= len(FINAL_JOBS)].index)
         last = complete[-1] if complete else d.snapshot_date.max()
         cur = d[d.snapshot_date == last]
+        # Previous complete week: the week-on-week change of every count
+        before = [x for x in complete if x < last]
+        prev = d[d.snapshot_date == before[-1]] if before else d.iloc[0:0]
+        prev_of = {(r.scope, r.key): {c: _clean(getattr(r, c)) for c in cols} for r in prev.itertuples()}
         hist = (d[(d.scope == "job") & d.snapshot_date.isin(complete)].groupby("snapshot_date")[cols].sum(min_count=1)   # NULL stays NULL (Lv 285 before Dec 2026)
                 .reset_index().rename(columns={"snapshot_date": "d"}))
         out["regions"][region] = {
             "date": last, "complete": bool(complete) and last == complete[-1],
-            "jobs": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}}
+            "prev_date": before[-1] if before else None,
+            "jobs": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}, "prev": prev_of.get(("job", r.key))}
                      for r in cur[cur.scope == "job"].itertuples()],
-            "worlds": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}}
+            "worlds": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}, "prev": prev_of.get(("world", r.key))}
                        for r in cur[cur.scope == "world"].itertuples()],
             "history": [{k: _clean(v) for k, v in r.items()} for r in hist.to_dict("records")],
             "tracked_jobs": sorted(tracked[tracked.region == region].job.dropna().unique().tolist()),

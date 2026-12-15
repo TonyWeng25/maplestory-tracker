@@ -15,7 +15,7 @@ from . import db, levels
 from .nexon import FINAL_JOBS, PAGE_SIZE, REGION_WORLDS, NexonClient, NexonError, world_name
 
 log = logging.getLogger("tracker")
-THRESHOLDS = (300, 290, 285, 280, 270, 260)
+THRESHOLDS = (300, 295, 290, 285, 280, 270, 260)
 MAX_CONSECUTIVE_FAILURES = 3   # 3 boards in a row refused = we are being blocked: stop
 MAX_STEPS = 200                # safety net for one threshold search (a real one takes < 30 requests)
 
@@ -192,7 +192,7 @@ def _previous_counts(conn, region: str, day: str) -> dict:
 
 def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs=None,
                          deadline: float | None = None) -> dict:
-    """Weekly snapshot: Lv 260/270/280/285/290/300 counts per class and per world of the region.
+    """Weekly snapshot: Lv 260/270/280/285/290/295/300 counts per class and per world of the region.
 
     Resumable: boards already stored for the week are skipped. Stops cleanly before starting a
     board once `deadline` (time.monotonic() value) has passed, and raises Blocked after

@@ -589,3 +589,30 @@ def test_issue_entry_records_the_score(tmp_path, monkeypatch):
     assert cmd_issue_entry(A()) == 1 and "Not recorded" in out.read_text().splitlines()[-1]
     monkeypatch.setenv("ISSUE_BODY", ISSUE_BODY.replace("saffronyx", "Nobody"))
     assert cmd_issue_entry(A()) == 1 and "not a tracked character" in out.read_text().splitlines()[-1]
+
+
+def test_lv295_and_week_on_week_changes(tmp_path, monkeypatch):
+    """Lv 295 is counted like the other brackets; the export carries last week's counts for the changes."""
+    from tracker import export, insights, nexon
+    rows = [{"rank": i, "level": 300 - i // 10, "exp": 0} for i in range(1, 501)]   # 10 characters per level
+
+    class C:
+        region, calls = "eu", 0
+        def stats(self): return "test"
+        def slice(self, board, start, **kw):
+            return len(rows), rows[start - 1:start + 9]
+
+    conn = db.connect(tmp_path / "t.db")
+    assert "ge_295" in {r[1] for r in conn.execute("PRAGMA table_info(demographics)")}
+    insights.collect_demographics(C(), conn, day="2026-12-03", jobs=["Hero"])
+    rows = [{"rank": i, "level": 300 - i // 12, "exp": 0} for i in range(1, 501)]       # one week later: 12 per level
+    insights.collect_demographics(C(), conn, day="2026-12-10", jobs=["Hero"])
+    got = conn.execute("SELECT ge_290, ge_295, ge_300 FROM demographics WHERE key='Hero' ORDER BY snapshot_date").fetchall()
+    assert [tuple(r) for r in got] == [(109, 59, 9), (131, 71, 11)]
+    conn.close()
+    monkeypatch.setattr(nexon, "FINAL_JOBS", ["Hero"])
+    R = export.build_insights(tmp_path / "t.db")["regions"]["eu"]
+    hero = R["jobs"][0]
+    assert R["date"] == "2026-12-10" and R["prev_date"] == "2026-12-03"
+    assert (hero["ge_295"], hero["prev"]["ge_295"]) == (71, 59)
+    assert [h["ge_295"] for h in R["history"]] == [59, 71]
