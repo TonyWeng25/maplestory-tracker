@@ -39,14 +39,15 @@ of my class?* and *who plays what at endgame?*
 ## Dashboard
 
 - **Characters** — compact selector (can be **pinned** so it follows you down the page; its **+** card opens
-  the *Add a character* form on GitHub), level & EXP bar,
+  the *Add a character* form on GitHub; **Reorder** changes the order of the characters, kept by your browser), level & EXP bar,
   progress and ranking tiles, level / EXP-per-day charts, class benchmark, the 4 rankings with your
   neighbours, Culvert, **editable goals** (change the goal level, the daily EXP, the time or the date
   and the others are recomputed; several projections side by side, saved in your browser), level-ups, history.
 - **Date range** — one control above the charts (**7D** by default · 14D · 30D · 3M · 6M · 1Y · All) sets every chart of
   the page at once; it is mirrored in the pinned bar and remembered by your browser. Options longer than the
   history so far are dimmed (they show the same as *All*). The weekly Culvert chart always shows at least 8 weeks.
-- **Compare** — all characters on the same charts and in one table.
+- **Compare** — EXP per day of every character on one chart, each one's share of the period's EXP (doughnut),
+  Culvert per week side by side (grouped bars) and a summary table; the period selector can be **pinned**.
 - **GMS Insights** — endgame population per class and world, with a level-threshold selector.
 - Light / dark theme, phone layout, demo mode with simulated data.
 

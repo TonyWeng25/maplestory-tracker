@@ -12,6 +12,8 @@
     view: params.get("view") || "characters",
     active: params.get("c") || null,
     pinned: (() => { try { return localStorage.getItem("mt-pinned") === "1"; } catch (_) { return false; } })(),
+    // Compare / GMS Insights: keep the period or level selector on screen while scrolling
+    toolbarPinned: (() => { try { return localStorage.getItem("mt-toolbar-pinned") === "1"; } catch (_) { return false; } })(),
     range: (() => {
       const v = params.has("range") ? Number(params.get("range")) : (() => { try { return Number(localStorage.getItem("mt-range") ?? 7); } catch (_) { return 7; } })();
       return [7, 14, 30, 90, 180, 365, 0].includes(v) ? v : 7;
@@ -810,6 +812,22 @@
   // ------------------------------------------------------------------ pinned selector (mini bar)
   let rosterObserver = null;
   const pinIcon = `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M10.6 1.2l4.2 4.2-1.4 1.4-.7-.7-2.5 2.5.3 3.2-1.4 1.4-2.6-2.6-3.3 3.3-1-1 3.3-3.3L2.9 7l1.4-1.4 3.2.3L10 3.4l-.7-.7z"/></svg>`;
+  /** Pin for a view's selector bar (Compare: period, GMS Insights: level threshold): the bar sticks under the header. */
+  function toolbarPin(what) {
+    return `<button class="pin-btn" data-toolbar-pin aria-pressed="${state.toolbarPinned}" title="Keep the ${what} selector visible while scrolling">
+      ${pinIcon}<span>${state.toolbarPinned ? "Pinned" : "Pin"}</span></button>`;
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-toolbar-pin]")) return;
+    state.toolbarPinned = !state.toolbarPinned;
+    try { localStorage.setItem("mt-toolbar-pinned", state.toolbarPinned ? "1" : "0"); } catch (_) {}
+    document.querySelectorAll("[data-toolbar-pin]").forEach((b) => {
+      b.setAttribute("aria-pressed", state.toolbarPinned);
+      b.querySelector("span").textContent = state.toolbarPinned ? "Pinned" : "Pin";
+    });
+    document.querySelectorAll(".view-toolbar").forEach((t) => t.classList.toggle("pinned", state.toolbarPinned));
+  });
+
   function pinButton() {
     return `<button class="pin-btn" data-pin aria-pressed="${state.pinned}" title="Keep the character selector visible while scrolling">
       ${pinIcon}<span>${state.pinned ? "Pinned" : "Pin"}</span></button>`;
@@ -967,20 +985,22 @@
     const first = chars.map((c) => c.history[0]?.d).filter(Boolean).sort()[0];
     const last = chars.map((c) => c.history.at(-1)?.d).filter(Boolean).sort().at(-1);
     view.innerHTML = `
-      <div class="chart-toolbar reveal">
+      <div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">
         <div><span class="eyebrow">Charts</span><span class="range-note" data-range-note></span></div>
-        ${rangeControl(spanDays(first, last))}
+        <div class="toolbar-right">${rangeControl(spanDays(first, last))}${toolbarPin("period")}</div>
       </div>
       <section class="card section reveal">
-        <div class="eyebrow">Compare</div><h2>Level progression</h2>
+        <div class="eyebrow">Compare</div><h2>EXP per day</h2>
+        <p class="hint">EXP gained each day, from one daily snapshot to the next</p>
         <div class="legend" style="margin-top:8px">${chars.map((c) => `<span class="line" style="--c:${colorOf(c._i)}">${esc(c.name)}</span>`).join("")}</div>
-        <div class="chart" style="height:340px"><canvas id="cmp-level"></canvas></div>
+        <div class="chart" style="height:340px"><canvas id="cmp-perday"></canvas></div>
       </section>
       <div class="grid g-2 section">
         <section class="card reveal" style="--i:1">
           <h2 id="cmp-gain-title">EXP gained</h2>
           <p class="hint" id="cmp-gain-hint">Total EXP over the period</p>
-          <div class="chart"><canvas id="cmp-gain"></canvas></div>
+          <div class="pie-wrap"><div class="chart pie"><canvas id="cmp-gain"></canvas><div class="pie-total" id="cmp-gain-total"></div></div>
+            <ul class="pie-legend" id="cmp-gain-legend"></ul></div>
         </section>
         <section class="card reveal" style="--i:2">
           <h2>Culvert per week</h2>
@@ -1012,10 +1032,11 @@
     const w = windowOf(first, last);
     document.querySelectorAll("[data-range-note]").forEach((el) => (el.textContent = rangeLabel(w)));
     const emptyRange = "No snapshot in this date range.";
-    mount("cmp-level", { type: "line", data: { datasets: chars.map((c) =>
-      line(c.name, colorOf(c._i), c.history.filter((r) => within(w, r.d)).map((r) => ({ x: r.d, y: r.lvl_dec })))) },
-      options: levelAxis(clampX(baseOptions({ yFmt: (v) => nf2.format(v) }), w),
-        chars.flatMap((c) => c.history.filter((r) => within(w, r.d)).map((r) => r.lvl_dec))) }, { timed: true, empty: emptyRange });
+    mount("cmp-perday", { type: "line", data: { datasets: chars.map((c) =>
+      line(c.name, colorOf(c._i), c.history.filter((r) => within(w, r.d) && r.per_day !== null && r.per_day !== undefined)
+        .map((r) => ({ x: r.d, y: r.per_day })))) },
+      options: (() => { const o = clampX(baseOptions({ yFmt: big }), w); o.scales.y.beginAtZero = true; return o; })() },
+      { timed: true, empty: emptyRange });
 
     // EXP gained over the last N days: latest total minus the total N days earlier (or the first snapshot)
     const days = state.range, gained = chars.map((c) => {
@@ -1029,20 +1050,30 @@
     document.getElementById("cmp-gain-title").textContent = days ? `EXP gained — last ${days} days` : "EXP gained — all history";
     document.getElementById("cmp-gain-hint").textContent = short
       ? `Total EXP over the period (only ${plural(spanDays(first, last) - 1, "day")} of history so far)` : "Total EXP over the period";
-    mount("cmp-gain", { type: "bar", data: { labels: chars.map((c) => c.name), datasets: [{
-      label: "EXP gained", data: gained, backgroundColor: chars.map((c) => colorOf(c._i)),
-      borderRadius: { topLeft: 6, topRight: 6 }, borderSkipped: "start", maxBarThickness: 60 }] },
-      options: (() => {
-        const o = baseOptions({ yFmt: big, time: false });
-        o.plugins.tooltip.callbacks.label = (ctx) => ` ${big(ctx.parsed.y)} EXP`;
-        return o;
-      })() }, { timed: true });
+    // Share of the period's EXP, per character (a doughnut cannot show losses: those count as 0)
+    const share = gained.map((g) => Math.max(0, g || 0)), total = share.reduce((a, b) => a + b, 0);
+    const pctOf = (v) => (total ? pct(v / total * 100, 1) : "—");
+    document.getElementById("cmp-gain-total").innerHTML = total ? `<b>${big(total)}</b><small>EXP in total</small>` : "";
+    document.getElementById("cmp-gain-legend").innerHTML = chars.map((c, i) => `<li style="--c:${colorOf(c._i)}">
+      <span class="n">${esc(c.name)}</span><b>${big(share[i])}</b><small>${pctOf(share[i])}</small></li>`).join("");
+    const base = baseOptions({ time: false });
+    mount("cmp-gain", { type: "doughnut", data: { labels: chars.map((c) => c.name), datasets: [{
+      data: total ? share : [], backgroundColor: chars.map((c) => colorOf(c._i)), borderColor: css("--surface-solid"), borderWidth: 2,
+      hoverOffset: 6 }] },
+      options: { responsive: true, maintainAspectRatio: false, cutout: "62%", animation: base.animation,
+        plugins: { legend: { display: false }, tooltip: { ...base.plugins.tooltip, callbacks: {
+          title: () => "", label: (ctx) => ` ${ctx.label}: ${big(ctx.parsed)} EXP · ${pctOf(ctx.parsed)}` } } } } },
+      { timed: true, empty: "No EXP gained in this date range." });
 
     const ww = windowOf(first, last, days && Math.max(days, 56));
-    mount("cmp-culvert", { type: "line", data: { datasets: chars.map((c) =>
-      line(c.name, colorOf(c._i), (c.weekly || []).filter((x) => x.culvert !== null && (!days || addDays(x.week_start, 6) >= ww.from))
-        .map((x) => ({ x: x.week_start, y: x.culvert })))) },
+    // Grouped bars: one group per week, one bar per character
+    mount("cmp-culvert", { type: "bar", data: { datasets: chars.map((c) => ({
+      label: c.name, data: (c.weekly || []).filter((x) => x.culvert !== null && (!days || addDays(x.week_start, 6) >= ww.from))
+        .map((x) => ({ x: x.week_start, y: x.culvert })),
+      backgroundColor: colorOf(c._i), borderRadius: 4, borderSkipped: "start", maxBarThickness: 22,
+      categoryPercentage: .8, barPercentage: .9 })) },
       options: (() => { const o = baseOptions({ yFmt: int }); Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */
+        o.scales.x.offset = true; o.scales.y.beginAtZero = true;
         o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x); return o; })() },
       { timed: true, empty: "No Culvert score in this date range." });
   }
