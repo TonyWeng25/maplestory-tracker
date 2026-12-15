@@ -202,7 +202,8 @@ def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs
     Returns {"stored": boards counted this run, "failed": boards refused, "left": boards not tried
     (out of time), "done": boards of the week already stored before this run}.
     """
-    day = day or demographics_week(datetime.now(timezone.utc).date()).isoformat()
+    # Always the Thursday of the week, whatever day is given: one snapshot per week, never two
+    day = demographics_week(date.fromisoformat(day) if day else datetime.now(timezone.utc).date()).isoformat()
     stored, failures, failed = 0, 0, 0
     targets = [("job", j, dict(id=j, reboot_index=0)) for j in (jobs or FINAL_JOBS)]
     targets += [("world", world_name(w), dict(id=w)) for w in REGION_WORLDS.get(client.region, [])]

@@ -407,6 +407,10 @@ table.worlds td small .chg { margin-left: 4px; }
 .pie-legend .n { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pie-legend b { font-variant-numeric: tabular-nums; }
 .pie-legend small { color: var(--text-secondary); min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
+.pie-legend li { cursor: default; border-radius: 10px; padding: 4px 8px; margin: -4px -8px; transition: opacity .2s, background .2s; }
+.pie-legend li:focus-visible { outline: 2px solid var(--maple-1); outline-offset: 1px; }
+.pie-legend.has-on li:not(.on) { opacity: .45; }
+.pie-legend li.on { background: var(--surface-2); }
 @media (max-width: 560px) { .pie-wrap { grid-template-columns: 1fr; } .chart.pie { height: 210px; } }
 .range-note { color: var(--text-secondary); font-size: 13px; font-weight: 600; }
 .seg.range button { padding: 6px 12px; font-size: 12.5px; font-variant-numeric: tabular-nums; }

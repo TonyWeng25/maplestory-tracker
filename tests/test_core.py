@@ -616,3 +616,36 @@ def test_lv295_and_week_on_week_changes(tmp_path, monkeypatch):
     assert R["date"] == "2026-12-10" and R["prev_date"] == "2026-12-03"
     assert (hero["ge_295"], hero["prev"]["ge_295"]) == (71, 59)
     assert [h["ge_295"] for h in R["history"]] == [59, 71]
+
+
+def test_weekly_insights_keep_one_snapshot_per_week(tmp_path, monkeypatch):
+    """Runs on any day of a GMS week (Thursday -> Wednesday), re-runs and catch-up passes all land on the
+    same snapshot: one row per class / world per week, never a duplicate; the next Thursday starts a new one."""
+    from datetime import date
+    from tracker import export, insights, nexon
+    rows = [{"rank": i, "level": 300 - i // 10, "exp": 0} for i in range(1, 501)]
+
+    class C:
+        region, calls = "eu", 0
+        def stats(self): return "test"
+        def slice(self, board, start, **kw):
+            return len(rows), rows[start - 1:start + 9]
+
+    conn = db.connect(tmp_path / "t.db")
+    jobs = ["Hero", "Paladin"]
+    # Thursday 10 Dec (main pass), Thursday again (catch-up), Saturday, Wednesday (manual runs): same week
+    for d in ("2026-12-10", "2026-12-10", "2026-12-12", "2026-12-16"):
+        insights.collect_demographics(C(), conn, day=d, jobs=jobs)
+    # Wiping one value (as when a bracket is added) makes the next pass redo it in place
+    conn.execute("UPDATE demographics SET ge_295 = NULL WHERE key = 'Hero'"); conn.commit()
+    insights.collect_demographics(C(), conn, day="2026-12-14", jobs=jobs)
+    insights.collect_demographics(C(), conn, day="2026-12-17", jobs=jobs)          # next Thursday: new week
+    weeks = [tuple(r) for r in conn.execute(
+        "SELECT snapshot_date, COUNT(*), COUNT(DISTINCT scope || key) FROM demographics GROUP BY 1 ORDER BY 1")]
+    assert weeks == [("2026-12-10", 4, 4), ("2026-12-17", 4, 4)]                    # 2 classes + 2 EU worlds
+    assert all(date.fromisoformat(w[0]).weekday() == 3 for w in weeks)               # always a Thursday
+    assert conn.execute("SELECT COUNT(*) FROM demographics WHERE ge_295 IS NULL").fetchone()[0] == 0
+    conn.close()
+    monkeypatch.setattr(nexon, "FINAL_JOBS", jobs)
+    hist = export.build_insights(tmp_path / "t.db")["regions"]["eu"]["history"]
+    assert [h["d"] for h in hist] == ["2026-12-10", "2026-12-17"]                    # one point per week

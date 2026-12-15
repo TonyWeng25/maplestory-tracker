@@ -1054,16 +1054,56 @@
     const share = gained.map((g) => Math.max(0, g || 0)), total = share.reduce((a, b) => a + b, 0);
     const pctOf = (v) => (total ? pct(v / total * 100, 1) : "—");
     document.getElementById("cmp-gain-total").innerHTML = total ? `<b>${big(total)}</b><small>EXP in total</small>` : "";
-    document.getElementById("cmp-gain-legend").innerHTML = chars.map((c, i) => `<li style="--c:${colorOf(c._i)}">
+    const legend = document.getElementById("cmp-gain-legend");
+    legend.innerHTML = chars.map((c, i) => `<li style="--c:${colorOf(c._i)}" data-i="${i}" tabindex="0">
       <span class="n">${esc(c.name)}</span><b>${big(share[i])}</b><small>${pctOf(share[i])}</small></li>`).join("");
     const base = baseOptions({ time: false });
     mount("cmp-gain", { type: "doughnut", data: { labels: chars.map((c) => c.name), datasets: [{
       data: total ? share : [], backgroundColor: chars.map((c) => colorOf(c._i)), borderColor: css("--surface-solid"), borderWidth: 2,
-      hoverOffset: 6 }] },
+      hoverOffset: 10 }] },
       options: { responsive: true, maintainAspectRatio: false, cutout: "62%", animation: base.animation,
+        // Hovering a slice also highlights its line in the legend
+        // Only while the pointer is over the ring: Chart.js replays the last hover after each redraw
+        onHover: (_, els) => { if (pointerIn) focusSlice(els.length ? els[0].index : null); },
         plugins: { legend: { display: false }, tooltip: { ...base.plugins.tooltip, callbacks: {
           title: () => "", label: (ctx) => ` ${ctx.label}: ${big(ctx.parsed)} EXP · ${pctOf(ctx.parsed)}` } } } } },
       { timed: true, empty: "No EXP gained in this date range." });
+
+    // Hovering (or focusing) a name in the legend highlights its slice of the ring, with its tooltip;
+    // hovering a slice highlights its name. The other slices fade out.
+    const colors = chars.map((c) => colorOf(c._i));
+    let focused = null, pointerIn = false;
+    function focusSlice(i) {
+      if (i === focused) return;
+      focused = i;
+      legend.querySelectorAll("li").forEach((li) => li.classList.toggle("on", Number(li.dataset.i) === i));
+      legend.classList.toggle("has-on", i !== null);
+      const ch = Chart.getChart(document.getElementById("cmp-gain"));
+      if (!ch) return;
+      ch.data.datasets[0].backgroundColor = colors.map((c, j) => (i === null || j === i ? c : rgba(c, .28)));
+      ch.update("none");
+    }
+    function highlight(i) {
+      const ch = Chart.getChart(document.getElementById("cmp-gain"));
+      if (!ch) return;
+      const els = i === null || !share[i] ? [] : [{ datasetIndex: 0, index: i }];
+      ch.setActiveElements(els);
+      const arc = els.length && ch.getDatasetMeta(0).data[i];
+      ch.tooltip.setActiveElements(els, arc ? arc.tooltipPosition() : { x: 0, y: 0 });
+      focusSlice(els.length ? i : null);
+      ch.update();
+    }
+    const ring = document.getElementById("cmp-gain");          // properties, not listeners: no duplicates on redraw
+    pointerIn = ring.matches(":hover");                       // already over it when redrawn (period change)
+    ring.onmouseenter = () => { pointerIn = true; };
+    ring.onmouseleave = () => { pointerIn = false; focusSlice(null); };
+    legend.querySelectorAll("li").forEach((li) => {
+      const i = Number(li.dataset.i);
+      li.addEventListener("mouseenter", () => highlight(i));
+      li.addEventListener("focus", () => highlight(i));
+      li.addEventListener("mouseleave", () => highlight(null));
+      li.addEventListener("blur", () => highlight(null));
+    });
 
     const ww = windowOf(first, last, days && Math.max(days, 56));
     // Grouped bars: one group per week, one bar per character
@@ -1088,58 +1128,74 @@
         (or the <b>Weekly GMS insights</b> workflow, which runs every Thursday).</div>`;
       return;
     }
-    const T = state.threshold, key = `ge_${T}`;
     const ths = [260, 270, 280, 285, 290, 295, 300];
     const lab = (t) => (t === 300 ? "300" : t + "+");
     const region = esc((regionKey || "").toUpperCase());
-    // Level threshold selector, in a bar that can be pinned under the header
-    const toolbar = `<div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">
-        <div><span class="eyebrow">Level</span><span class="range-note">GMS ${region} · snapshot of ${date(R.date)}</span></div>
-        <div class="toolbar-right"><div class="seg th-seg" role="group" aria-label="Level threshold">${ths.map((t) =>
-          `<button data-th="${t}" class="${t === T ? "on" : ""}" aria-pressed="${t === T}">${lab(t)}</button>`).join("")}</div>
-          ${toolbarPin("level")}</div></div>`;
+    const has = (v) => v !== null && v !== undefined;
+    const tracked = new Set(R.tracked_jobs || []);
+    const chars = (state.source === "real" ? state.data?.characters : []) || [];
+    const share = (a, b) => (b && has(a) ? pct(a / b * 100, 2) : "—");
     // Week-on-week change, e.g. "▲ 274" (nothing when the previous week has no value for it)
     const prevNote = R.prev_date ? `vs the week of ${date(R.prev_date)}` : "";
     const chg = (now, before, { pctOf = false } = {}) => {
-      if (now === null || now === undefined || before === null || before === undefined) return "";
+      if (!has(now) || !has(before)) return "";
       const d = now - before, cls = d > 0 ? "up" : d < 0 ? "down" : "flat";
       const txt = d === 0 ? "= 0" : `${d > 0 ? "▲" : "▼"} ${int(Math.abs(d))}${pctOf && before ? ` (${d > 0 ? "+" : "−"}${nf1.format(Math.abs(d) / before * 100)}%)` : ""}`;
       return `<span class="chg ${cls}" title="${prevNote}">${txt}</span>`;
     };
-    const sumPrev = (rows, k) => (rows.length && rows.every((r) => r.prev && r.prev[k] !== null && r.prev[k] !== undefined)
+    const sumPrev = (rows, k) => (rows.length && rows.every((r) => r.prev && has(r.prev[k]))
       ? rows.reduce((a, r) => a + r.prev[k], 0) : null);
-    const bindThresholds = () => view.querySelectorAll("[data-th]").forEach((b) => b.addEventListener("click", () => {
-      state.threshold = Number(b.dataset.th);
-      const u = new URL(location.href); u.searchParams.set("lv", state.threshold); history.replaceState(null, "", u);
-      render();
-    }));
-    if (R.jobs.length && R.jobs.every((j) => j[key] === null || j[key] === undefined)) {
-      // A threshold added after this snapshot was taken (Lv 285, Dec 2026)
-      view.innerHTML = `${toolbar}<section class="card reveal">
-          <h2 style="font-size:24px">Who plays what at endgame?</h2>
-          <p class="empty">Lv ${lab(T)} is not counted in this snapshot yet: it was added after it was taken.
-            The next weekly run fills it in.</p></section>`;
-      bindThresholds();
-      return;
-    }
-    const jobs = [...R.jobs].sort((a, b) => b[key] - a[key] || b.total - a.total);
-    const tracked = new Set(R.tracked_jobs || []);
-    const sumJobs = jobs.reduce((s, j) => s + (j[key] || 0), 0);
-    const ranked = R.worlds.reduce((s, w) => s + (w.total || 0), 0) || jobs.reduce((s, j) => s + j.total, 0);
-    const lead = jobs[0];
-    if (!lead || !sumJobs && !ranked) {
+    const counted = (T) => !(R.jobs.length && R.jobs.every((j) => !has(j[`ge_${T}`])));
+    const ranked = R.worlds.reduce((s, w) => s + (w.total || 0), 0) || R.jobs.reduce((s, j) => s + j.total, 0);
+    const rankedPrev = sumPrev(R.worlds, "total") ?? sumPrev(R.jobs, "total");
+    if (!R.jobs.length || !ranked) {
       view.innerHTML = `<div class="notice">The latest demographics snapshot is empty. Re-run the <b>Weekly GMS insights</b> workflow.</div>`;
       return;
     }
-    const chars = (state.source === "real" ? state.data?.characters : []) || [];
-    const share = (a, b) => (b && a !== null && a !== undefined ? pct(a / b * 100, 2) : "—");
-    const rankedPrev = sumPrev(R.worlds, "total") ?? sumPrev(R.jobs, "total"), levelPrev = sumPrev(R.jobs, key);
-    // Biggest week-on-week moves at this level
-    const movers = R.jobs.filter((j) => j.prev && j.prev[key] !== null && j.prev[key] !== undefined && j[key] !== null)
-      .map((j) => ({ ...j, d: j[key] - j.prev[key] })).sort((a, b) => b.d - a.d || b[key] - a[key]);
 
-    view.innerHTML = `
-      ${toolbar}
+    /** Everything that depends on the level threshold. */
+    function model(T) {
+      const key = `ge_${T}`;
+      const jobs = [...R.jobs].sort((a, b) => (b[key] ?? -1) - (a[key] ?? -1) || b.total - a.total);
+      const sumJobs = jobs.reduce((s, j) => s + (j[key] || 0), 0);
+      const movers = R.jobs.filter((j) => j.prev && has(j.prev[key]) && has(j[key]))
+        .map((j) => ({ ...j, d: j[key] - j.prev[key] })).sort((a, b) => b.d - a.d || b[key] - a[key]);
+      return { T, key, jobs, sumJobs, lead: jobs[0], levelPrev: sumPrev(R.jobs, key), movers };
+    }
+    const S = { m: model(state.threshold), mode: null };   // current model, read by the chart callbacks
+
+    // `animate`: first display counts up (render() runs countUp); a level change just shows the new values
+    const kpis = (m, animate = false) => [
+      ["Ranked characters", `<div class="v num">${animate ? counter(ranked) : int(ranked)}</div>`,
+        `${R.complete === false ? `${int(R.jobs.length)} classes counted so far` : "all levels, all worlds"} ${chg(ranked, rankedPrev)}`],
+      [`Level ${lab(m.T)}`, `<div class="v num">${animate ? counter(m.sumJobs) : int(m.sumJobs)}</div>`,
+        `${share(m.sumJobs, ranked)} of ranked characters${R.complete === false ? " (counted classes)" : ""} ${chg(m.sumJobs, m.levelPrev, { pctOf: true })}`],
+      [`Most played at ${lab(m.T)}`, `<div class="v" style="font-size:26px">${esc(m.lead.key)}</div>`,
+        `${plural(m.lead[m.key], "character")} · ${share(m.lead[m.key], m.sumJobs)} ${chg(m.lead[m.key], m.lead.prev?.[m.key])}`],
+      ["Classes tracked", `<div class="v num">${tracked.size}</div>`, [...tracked].map(esc).join(" · ") || "—"],
+    ].map(([k, v, d]) => `<div class="eyebrow">${k}</div>${v}<div class="d">${d}</div>`);
+    const moversHtml = (m) => (m.movers.length ? `
+      <h2>This week's changes · Lv ${lab(m.T)}</h2>
+      <p class="hint">Classes with the most new characters at this level ${prevNote}</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Class</th><th>Lv ${lab(m.T)}</th><th>Change</th></tr></thead>
+        <tbody>${m.movers.slice(0, 5).map((j) => `<tr><td>${tracked.has(j.key) ? "<b>" + esc(j.key) + "</b>" : esc(j.key)}</td>
+          <td class="num">${int(j[m.key])}</td><td class="num">${chg(j[m.key], j.prev[m.key], { pctOf: true }) || "—"}</td></tr>`).join("")}</tbody>
+      </table></div>
+      <p class="hint" style="margin:8px 0 0">${(() => { const up = m.movers.filter((j) => j.d > 0).length, down = m.movers.filter((j) => j.d < 0).length;
+        return `${up} class${up === 1 ? "" : "es"} up, ${down} down, ${m.movers.length - up - down} unchanged`; })()}</p>` : "");
+    const yoursHtml = (m) => (chars.length ? `<div class="tbl-wrap"><table>
+        <thead><tr><th>Character</th><th>Class rank</th><th>Top</th><th title="Rank of the class by number of Lv ${lab(m.T)} characters">Class pop.</th></tr></thead>
+        <tbody>${chars.map((c) => {
+          const j = R.jobs.find((x) => x.key === c.job), pop = m.jobs.findIndex((x) => x.key === c.job) + 1;
+          const top = j && j.ge_260 && c.latest.level >= 260 ? c.latest.rank_job / j.ge_260 * 100 : null;
+          return `<tr><td><i class="sw" style="background:${colorOf(c._i)}"></i>${esc(c.name)}</td><td class="num">#${int(c.latest.rank_job)}</td>
+            <td class="num">${top !== null ? pct(top) : "—"}</td><td class="num">${pop ? ordinal(pop) + " / " + m.jobs.length : "—"}</td></tr>`;
+        }).join("")}</tbody></table></div>` : `<p class="empty">Switch to Live data to see your characters here.</p>`);
+    const notice = (T) => `<section class="card reveal"><h2 style="font-size:24px">Who plays what at endgame?</h2>
+      <p class="empty">Lv ${lab(T)} is not counted in this snapshot yet: it was added after it was taken. The next weekly run fills it in.</p></section>`;
+
+    const layout = (m) => `
       <section class="card reveal">
         <div class="card-head">
           <div><h2 style="font-size:24px">Who plays what at endgame?</h2>
@@ -1148,19 +1204,12 @@
             ${R.prev_date ? `<p class="hint">▲ ▼ = change ${prevNote}.</p>` : ""}</div>
         </div>
       </section>
-
-      <div class="kpis section">
-        <section class="card kpi reveal" style="--i:1"><div class="eyebrow">Ranked characters</div><div class="v num">${counter(ranked)}</div><div class="d">${R.complete === false ? `${int(R.jobs.length)} classes counted so far` : "all levels, all worlds"} ${chg(ranked, rankedPrev)}</div></section>
-        <section class="card kpi reveal" style="--i:2"><div class="eyebrow">Level ${lab(T)}</div><div class="v num">${counter(sumJobs)}</div><div class="d">${share(sumJobs, ranked)} of ranked characters${R.complete === false ? " (counted classes)" : ""} ${chg(sumJobs, levelPrev, { pctOf: true })}</div></section>
-        <section class="card kpi reveal" style="--i:3"><div class="eyebrow">Most played at ${lab(T)}</div><div class="v" style="font-size:26px">${esc(lead.key)}</div><div class="d">${plural(lead[key], "character")} · ${share(lead[key], sumJobs)} ${chg(lead[key], lead.prev?.[key])}</div></section>
-        <section class="card kpi reveal" style="--i:4"><div class="eyebrow">Classes tracked</div><div class="v num">${tracked.size}</div><div class="d">${[...tracked].map(esc).join(" · ") || "—"}</div></section>
-      </div>
-
+      <div class="kpis section">${kpis(m, true).map((h, i) => `<section class="card kpi reveal" style="--i:${i + 1}" data-kpi="${i}">${h}</section>`).join("")}</div>
       <div class="grid g-21 section">
         <section class="card reveal" style="--i:5">
-          <h2>Characters per class · Lv ${lab(T)}</h2>
+          <h2 data-ins="jobs-title">Characters per class · Lv ${lab(m.T)}</h2>
           <div class="legend" style="margin-top:8px"><span style="--c:${css("--maple-1")}">your classes</span><span style="--c:${rgba("#8b6cff", .55)}">other classes</span></div>
-          <div class="chart tall" style="height:${Math.max(420, jobs.length * 19)}px"><canvas id="ins-jobs"></canvas></div>
+          <div class="chart tall" style="height:${Math.max(420, m.jobs.length * 19)}px"><canvas id="ins-jobs"></canvas></div>
         </section>
         <div class="grid" style="align-content:start">
           <section class="card reveal" style="--i:6">
@@ -1169,70 +1218,99 @@
             ${R.worlds.length ? `<div class="tbl-wrap"><table class="worlds">
               <thead><tr><th>Level</th>${R.worlds.map((w) => `<th>${esc(w.key)}</th>`).join("")}</tr></thead>
               <tbody><tr><td>Ranked</td>${R.worlds.map((w) => `<td class="num">${int(w.total)}</td>`).join("")}</tr>
-                ${ths.map((t) => `<tr class="${t === T ? "on" : ""}"><td>Lv ${lab(t)}</td>${R.worlds.map((w) => `<td class="num">${int(w["ge_" + t])}
+                ${ths.map((t) => `<tr class="${t === m.T ? "on" : ""}" data-t="${t}"><td>Lv ${lab(t)}</td>${R.worlds.map((w) => `<td class="num">${int(w["ge_" + t])}
                   <small>${share(w["ge_" + t], w.total)} ${chg(w["ge_" + t], w.prev?.["ge_" + t])}</small></td>`).join("")}</tr>`).join("")}</tbody>
             </table></div>` : `<p class="empty">Worlds are counted after the classes: not done yet this week.</p>`}
           </section>
-          ${movers.length ? `<section class="card reveal" style="--i:7">
-            <h2>This week's changes · Lv ${lab(T)}</h2>
-            <p class="hint">Classes with the most new characters at this level ${prevNote}</p>
-            <div class="tbl-wrap"><table>
-              <thead><tr><th>Class</th><th>Lv ${lab(T)}</th><th>Change</th></tr></thead>
-              <tbody>${movers.slice(0, 5).map((j) => `<tr><td>${tracked.has(j.key) ? "<b>" + esc(j.key) + "</b>" : esc(j.key)}</td>
-                <td class="num">${int(j[key])}</td><td class="num">${chg(j[key], j.prev[key], { pctOf: true }) || "—"}</td></tr>`).join("")}</tbody>
-            </table></div>
-            <p class="hint" style="margin:8px 0 0">${(() => { const up = movers.filter((j) => j.d > 0).length, down = movers.filter((j) => j.d < 0).length;
-              return `${up} class${up === 1 ? "" : "es"} up, ${down} down, ${movers.length - up - down} unchanged`; })()}</p>
-          </section>` : ""}
+          <section class="card reveal" style="--i:7" data-ins="movers" ${m.movers.length ? "" : "hidden"}>${moversHtml(m)}</section>
           <section class="card reveal" style="--i:7">
             <h2>Your characters in their class</h2>
             <p class="hint">Position among the class's Lv 260+ population</p>
-            ${chars.length ? `<div class="tbl-wrap"><table>
-              <thead><tr><th>Character</th><th>Class rank</th><th>Top</th><th>Class pop.</th></tr></thead>
-              <tbody>${chars.map((c) => {
-                const j = R.jobs.find((x) => x.key === c.job), pop = jobs.findIndex((x) => x.key === c.job) + 1;
-                const top = j && j.ge_260 && c.latest.level >= 260 ? c.latest.rank_job / j.ge_260 * 100 : null;
-                return `<tr><td><i class="sw" style="background:${colorOf(c._i)}"></i>${esc(c.name)}</td><td class="num">#${int(c.latest.rank_job)}</td>
-                  <td class="num">${top !== null ? pct(top) : "—"}</td><td class="num">${pop ? ordinal(pop) + " / " + jobs.length : "—"}</td></tr>`;
-              }).join("")}</tbody></table></div>` : `<p class="empty">Switch to Live data to see your characters here.</p>`}
+            <div data-ins="yours">${yoursHtml(m)}</div>
           </section>
           <section class="card reveal" style="--i:8">
-            <h2>Trend · Lv ${lab(T)}</h2>
+            <h2 data-ins="trend-title">Trend · Lv ${lab(m.T)}</h2>
             <p class="hint">Weekly snapshots (all classes)</p>
             <div class="chart" style="height:200px"><canvas id="ins-trend"></canvas></div>
           </section>
         </div>
       </div>`;
 
-    bindThresholds();
+    const barColors = (m) => m.jobs.map((j) => (tracked.has(j.key) ? css("--maple-1") : rgba("#8b6cff", .55)));
+    const trendPoints = (m) => (R.history || []).map((r) => ({ x: r.d, y: r[m.key] }));
+    function draw() {
+      const m0 = S.m;
+      mount("ins-jobs", { type: "bar", data: { labels: m0.jobs.map((j) => j.key), datasets: [{
+        label: `Lv ${lab(m0.T)}`, data: m0.jobs.map((j) => j[m0.key]), backgroundColor: barColors(m0),
+        borderRadius: { topRight: 5, bottomRight: 5 }, borderSkipped: "start", barPercentage: .82, categoryPercentage: .9 }] },
+        options: (() => {
+          const o = baseOptions({ time: false, yFmt: int });
+          o.indexAxis = "y";
+          o.interaction = { mode: "nearest", axis: "y", intersect: false };
+          o.scales = {
+            x: { grid: { color: css("--grid") }, border: { display: false }, ticks: { color: css("--text-secondary"), callback: (v) => int(v), precision: 0 } },
+            y: { grid: { display: false }, ticks: { color: css("--text-secondary"), autoSkip: false, font: { size: 11.5 } } },
+          };
+          o.plugins.tooltip.callbacks.title = (it) => it[0].label;
+          o.plugins.tooltip.callbacks.label = (ctx) => {          // reads the current model: follows the level selector
+            const m = S.m, j = m.jobs[ctx.dataIndex], p = j.prev?.[m.key], d = has(p) ? j[m.key] - p : null;
+            return [` ${plural(j[m.key], "character")} at Lv ${lab(m.T)}`, ` ${share(j[m.key], m.sumJobs)} of the Lv ${lab(m.T)} population`,
+              ...(d === null ? [] : [` ${d > 0 ? "▲ +" : d < 0 ? "▼ −" : "= "}${int(Math.abs(d))} ${prevNote}`]), ` ${int(j.total)} ranked in total`];
+          };
+          return o;
+        })() });
+      mount("ins-trend", { type: "line", data: { datasets: [line(`Lv ${lab(m0.T)}`, css("--maple-2"), trendPoints(m0),
+        { fill: "start", backgroundColor: gradientFill(css("--maple-2") || "#ff4d8d") })] },
+        options: (() => { const o = baseOptions({ yFmt: int }); Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */ return o; })() },
+      { empty: "The trend appears once two complete weekly snapshots are stored." });
+    }
+    function showBody(T) {
+      const body = view.querySelector("[data-ins-body]");
+      state.charts.splice(0).forEach((c) => c.destroy());
+      const first = S.mode === null;
+      if (counted(T)) { body.innerHTML = layout(S.m); draw(); if (!first) countUp(body); S.mode = "full"; }
+      else { body.innerHTML = notice(T); S.mode = "notice"; }
+    }
+    /** Level change: new figures and chart data in place (the charts animate to the new values). */
+    function update(T) {
+      S.m = model(T);
+      view.querySelectorAll("[data-th]").forEach((b) => {
+        const on = Number(b.dataset.th) === T;
+        b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+      });
+      if (!counted(T) || S.mode !== "full") { showBody(T); return; }
+      const m = S.m;
+      kpis(m).forEach((h, i) => { view.querySelector(`[data-kpi="${i}"]`).innerHTML = h; });
+      view.querySelector('[data-ins="jobs-title"]').textContent = `Characters per class · Lv ${lab(T)}`;
+      view.querySelector('[data-ins="trend-title"]').textContent = `Trend · Lv ${lab(T)}`;
+      view.querySelectorAll("table.worlds tr[data-t]").forEach((tr) => tr.classList.toggle("on", Number(tr.dataset.t) === T));
+      const mv = view.querySelector('[data-ins="movers"]');
+      mv.innerHTML = moversHtml(m); mv.hidden = !m.movers.length;
+      view.querySelector('[data-ins="yours"]').innerHTML = yoursHtml(m);
+      const jobsChart = Chart.getChart(document.getElementById("ins-jobs"));
+      if (jobsChart) {
+        jobsChart.data.labels = m.jobs.map((j) => j.key);
+        Object.assign(jobsChart.data.datasets[0], { label: `Lv ${lab(T)}`, data: m.jobs.map((j) => j[m.key]), backgroundColor: barColors(m) });
+        jobsChart.update();
+      }
+      const trend = Chart.getChart(document.getElementById("ins-trend"));
+      if (trend) { trend.data.datasets[0].data = trendPoints(m); trend.data.datasets[0].label = `Lv ${lab(T)}`; trend.update(); }
+    }
 
-    const maple = css("--maple-1");
-    mount("ins-jobs", { type: "bar", data: { labels: jobs.map((j) => j.key), datasets: [{
-      label: `Lv ${lab(T)}`, data: jobs.map((j) => j[key]),
-      backgroundColor: jobs.map((j) => (tracked.has(j.key) ? maple : rgba("#8b6cff", .55))),
-      borderRadius: { topRight: 5, bottomRight: 5 }, borderSkipped: "start", barPercentage: .82, categoryPercentage: .9 }] },
-      options: (() => {
-        const o = baseOptions({ time: false, yFmt: int });
-        o.indexAxis = "y";
-        o.interaction = { mode: "nearest", axis: "y", intersect: false };
-        o.scales = {
-          x: { grid: { color: css("--grid") }, border: { display: false }, ticks: { color: css("--text-secondary"), callback: (v) => int(v), precision: 0 } },
-          y: { grid: { display: false }, ticks: { color: css("--text-secondary"), autoSkip: false, font: { size: 11.5 } } },
-        };
-        o.plugins.tooltip.callbacks.title = (it) => it[0].label;
-        o.plugins.tooltip.callbacks.label = (ctx) => {
-          const j = jobs[ctx.dataIndex];
-          const p = j.prev?.[key], d = p === null || p === undefined ? null : j[key] - p;
-          return [` ${plural(j[key], "character")} at Lv ${lab(T)}`, ` ${share(j[key], sumJobs)} of the Lv ${lab(T)} population`,
-            ...(d === null ? [] : [` ${d > 0 ? "▲ +" : d < 0 ? "▼ −" : "= "}${int(Math.abs(d))} ${prevNote}`]), ` ${int(j.total)} ranked in total`];
-        };
-        return o;
-      })() });
-
-    mount("ins-trend", { type: "line", data: { datasets: [line(`Lv ${lab(T)}`, css("--maple-2"),
-      (R.history || []).map((r) => ({ x: r.d, y: r[key] })), { fill: "start", backgroundColor: gradientFill(css("--maple-2") || "#ff4d8d") })] },
-      options: (() => { const o = baseOptions({ yFmt: int }); Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */ return o; })() },
-    { empty: "The trend appears once two complete weekly snapshots are stored." });
+    view.innerHTML = `<div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">
+        <div><span class="eyebrow">Level</span><span class="range-note">GMS ${region} · snapshot of ${date(R.date)}</span></div>
+        <div class="toolbar-right"><div class="seg th-seg" role="group" aria-label="Level threshold">${ths.map((t) =>
+          `<button data-th="${t}" class="${t === S.m.T ? "on" : ""}" aria-pressed="${t === S.m.T}">${lab(t)}</button>`).join("")}</div>
+          ${toolbarPin("level")}</div></div>
+      <div data-ins-body></div>`;
+    showBody(S.m.T);
+    view.querySelectorAll("[data-th]").forEach((b) => b.addEventListener("click", () => {
+      const T = Number(b.dataset.th);
+      if (T === S.m.T) return;
+      state.threshold = T;
+      const u = new URL(location.href); u.searchParams.set("lv", T); history.replaceState(null, "", u);
+      update(T);
+    }));
   }
 
   // ------------------------------------------------------------------ boot
