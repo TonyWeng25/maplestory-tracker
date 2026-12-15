@@ -816,8 +816,11 @@
         <div class="gauge">
           <svg viewBox="0 0 190 190"><circle class="track" cx="95" cy="95" r="80" fill="none" stroke-width="16"/>
             <circle class="fill" cx="95" cy="95" r="80" fill="none" stroke-width="16" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" data-off="${off}"/></svg>
-          <div class="center"><div><small class="g-lead">Faster than</small><b class="num">${counter(b.percentile, "pct0")}</b>
-            <small>of ${int(b.n)} ${esc(c.job)}s<br><span class="g-place">#${int(place)} of ${int(field)} by EXP / day</span></small></div></div>
+          <div class="center"><div class="g-text">
+            <small class="g-lead">Rank by EXP / day</small>
+            <b class="num">#${counter(place)}</b>
+            <small class="g-of" title="${int(field)} ${esc(c.job)}s ranked around you">of ${int(field)} ${c.job.length <= 12 ? esc(c.job) + "s" : "players"}</small>
+            <small class="g-place">faster than ${pct(b.percentile, 0)}</small></div></div>
         </div>
         <div>
           <div class="bench-tiles">
