@@ -149,6 +149,24 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 48px; }
 .pin-btn svg { width: 14px; height: 14px; }
 .pin-btn:hover { color: var(--text-primary); border-color: var(--border-strong); }
 .pin-btn[aria-pressed="true"] { background: var(--maple); color: #fff; border-color: transparent; }
+.roster-tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* Reorder mode: cards wiggle-free, dashed, with arrows (touch, keyboard) and drag and drop (mouse) */
+.roster.reordering .char-card { cursor: grab; border-style: dashed; border-color: var(--border-strong); }
+.roster.reordering .char-card:hover { transform: none; }
+.roster.reordering .char-card.dragging { opacity: .4; }
+.roster.reordering .char-card.drop-before { box-shadow: inset 4px 0 0 var(--maple-1); }
+.roster.reordering .char-card.drop-after { box-shadow: inset -4px 0 0 var(--maple-1); }
+.roster.reordering .char-info .mini-bar { display: none; }
+.roster.reordering .char-info { padding-bottom: 46px; }
+.mv-bar { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; justify-content: space-between;
+  gap: 6px; font: 800 13px/1 Manrope, system-ui, sans-serif; color: var(--text-secondary); }
+.mv { display: grid; place-items: center; width: 34px; height: 30px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text-primary); cursor: pointer; }
+.mv svg { width: 16px; height: 16px; }
+.mv:hover:not(:disabled) { background: var(--maple); color: #fff; border-color: transparent; }
+.mv:disabled { opacity: .3; cursor: default; }
+.mv:focus-visible { outline: 2px solid var(--maple-1); outline-offset: 2px; }
 .roster {
   display: grid; grid-template-columns: repeat(auto-fill, 148px); gap: 11px;
   margin-bottom: 16px;
@@ -501,6 +519,7 @@ tbody tr:hover { background: var(--surface-2); }
   .mini-roster-inner { padding: 6px 14px; }
   .mini-chip small { display: none; }
   .mini-roster .range { display: none; }
+  .reorder-hint { display: none; }
   .chart-toolbar .seg.range { width: 100%; justify-content: space-between; }
   .seg.range button { padding: 6px 8px; }
   .hero { flex-direction: column; text-align: center; }

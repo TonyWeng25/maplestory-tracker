@@ -180,7 +180,8 @@
     const [d, ins] = await Promise.allSettled([getJson(file), getJson("data/insights.json")]);
     state.data = d.status === "fulfilled" ? d.value : { characters: [], error: `Could not read ${file}.` };
     state.insights = ins.status === "fulfilled" ? ins.value : null;
-    state.data.characters.forEach((c, i) => (c._i = i));
+    state.data.characters.forEach((c, i) => (c._i = i));   // colour index: follows the character, not its place
+    applyOrder();
     const names = state.data.characters.map((c) => c.name);
     if (!names.includes(state.active)) state.active = names[0] || null;
     document.querySelectorAll("[data-source]").forEach((b) => b.classList.toggle("on", b.dataset.source === state.source));
@@ -334,24 +335,69 @@
     view.querySelectorAll(".gauge .fill[data-off]").forEach((el) => requestAnimationFrame(() => (el.style.strokeDashoffset = el.dataset.off)));
   }
 
+  // ------------------------------------------------------------------ character order (per browser, per data source)
+  const orderKey = () => `mt-order:${state.source}`;
+  function applyOrder() {
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem(orderKey()) || "[]"); } catch (_) { saved = []; }
+    const pos = (n) => (saved.includes(n) ? saved.indexOf(n) : Infinity);
+    state.data.characters.sort((a, b) => pos(a.name) - pos(b.name) || a._i - b._i);
+  }
+  function saveOrder(names) {
+    try {
+      if (names) localStorage.setItem(orderKey(), JSON.stringify(names));
+      else localStorage.removeItem(orderKey());
+    } catch (_) { /* per-viewer convenience only */ }
+  }
+  /** Move a character to position `to` (0-based) and redraw: every view follows the selector's order. */
+  function moveCharacter(name, to) {
+    const arr = state.data.characters, from = arr.findIndex((c) => c.name === name);
+    if (from < 0 || to < 0 || to >= arr.length || to === from) return;
+    arr.splice(to, 0, arr.splice(from, 1)[0]);
+    saveOrder(arr.map((c) => c.name));
+    render();
+    document.querySelector(`.char-card[data-c="${CSS.escape(name)}"] [data-move="${to > from ? 1 : -1}"]`)?.focus();
+  }
+  function toggleReorder() {
+    state.reordering = !state.reordering;
+    render();
+    document.querySelector("[data-reorder]")?.focus();
+  }
+  const arrow = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
+
   function roster(chars) {
-    return `<div class="roster-head"><span class="eyebrow">Characters</span>${pinButton()}</div>
-      <section class="roster" aria-label="Characters">${chars.map((c, i) => {
+    const R = state.reordering;
+    return `<div class="roster-head"><span class="eyebrow">Characters${R ? `<span class="reorder-hint"> · drag or use the arrows</span>` : ""}</span>
+      <div class="roster-tools">
+        ${R ? `<button class="pin-btn" data-reorder-reset title="Back to the original order">Reset</button>` : ""}
+        <button class="pin-btn ${R ? "on" : ""}" data-reorder aria-pressed="${!!R}" title="Change the order of the characters">
+          ${arrow("M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4")}<span>${R ? "Done" : "Reorder"}</span></button>
+        ${R ? "" : pinButton()}</div></div>
+      <section class="roster ${R ? "reordering" : ""}" aria-label="Characters">${chars.map((c, i) => {
       const L = c.latest, p = L.exp_pct ?? 100;
-      return `<button class="char-card reveal ${c.name === state.active ? "on" : ""}" style="--c:${colorOf(c._i)};--i:${i}" data-c="${esc(c.name)}"
-                aria-pressed="${c.name === state.active}">
+      const inner = `
         ${c.label ? `<span class="tag">${esc(c.label)}</span>` : ""}
         <span class="lv-badge">Lv ${L.level}</span>
         <div class="stage">${sprite(c)}</div>
         <div class="char-info"><b>${esc(c.name)}</b><small>${esc(c.job || "?")} · ${esc(c.world_name || "")}</small>
-          <div class="mini-bar"><i style="width:${Math.min(100, p)}%"></i></div></div>
+          <div class="mini-bar"><i style="width:${Math.min(100, p)}%"></i></div></div>`;
+      if (R) {
+        return `<div class="char-card" style="--c:${colorOf(c._i)}" data-c="${esc(c.name)}" draggable="true">${inner}
+          <div class="mv-bar">
+            <button class="mv" data-move="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(c.name)} left">${arrow("M15 5l-7 7 7 7")}</button>
+            <span>${i + 1}</span>
+            <button class="mv" data-move="1" ${i === chars.length - 1 ? "disabled" : ""} aria-label="Move ${esc(c.name)} right">${arrow("M9 5l7 7-7 7")}</button>
+          </div></div>`;
+      }
+      return `<button class="char-card reveal ${c.name === state.active ? "on" : ""}" style="--c:${colorOf(c._i)};--i:${i}" data-c="${esc(c.name)}"
+                aria-pressed="${c.name === state.active}">${inner}
       </button>`;
     }).join("")}
-      <a class="char-card add-card reveal" style="--i:${chars.length}" href="${ADD_URL()}" target="_blank" rel="noopener"
+      ${R ? "" : `<a class="char-card add-card reveal" style="--i:${chars.length}" href="${ADD_URL()}" target="_blank" rel="noopener"
          title="Opens the “Add a character” workflow on GitHub: click Run workflow and enter the name">
         <div class="stage"><span class="add-plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg></span></div>
         <div class="char-info"><b>Add a character</b><small>Opens the GitHub form</small></div>
-      </a></section>`;
+      </a>`}</section>`;
   }
   // ------------------------------------------------------------------ Culvert entry (pre-filled GitHub form)
   /** Thursday starting the current GMS week (UTC), as YYYY-MM-DD. */
@@ -425,8 +471,53 @@
   }
 
   function bindRoster(view) {
-    view.querySelectorAll(".char-card[data-c]").forEach((t) => t.addEventListener("click", () => selectCharacter(t.dataset.c)));
     view.querySelectorAll("[data-pin]").forEach((b) => b.addEventListener("click", togglePin));
+    view.querySelector("[data-reorder]")?.addEventListener("click", toggleReorder);
+    view.querySelector("[data-reorder-reset]")?.addEventListener("click", () => {
+      saveOrder(null);
+      state.data.characters.sort((a, b) => a._i - b._i);
+      render();
+    });
+    if (!state.reordering) {
+      view.querySelectorAll(".char-card[data-c]").forEach((t) => t.addEventListener("click", () => selectCharacter(t.dataset.c)));
+      return;
+    }
+    const idx = (name) => state.data.characters.findIndex((c) => c.name === name);
+    view.querySelectorAll(".roster [data-move]").forEach((b) => b.addEventListener("click", () => {
+      const name = b.closest("[data-c]").dataset.c;
+      moveCharacter(name, idx(name) + Number(b.dataset.move));
+    }));
+    // Drag and drop (mouse): drop on the left half of a card = before it, right half = after it
+    let dragged = null;
+    view.querySelectorAll(".roster .char-card[data-c]").forEach((card) => {
+      card.addEventListener("dragstart", (e) => {
+        dragged = card.dataset.c;
+        card.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", dragged);
+      });
+      card.addEventListener("dragend", () => {
+        card.classList.remove("dragging");
+        view.querySelectorAll(".drop-before, .drop-after").forEach((el) => el.classList.remove("drop-before", "drop-after"));
+      });
+      card.addEventListener("dragover", (e) => {
+        if (!dragged || dragged === card.dataset.c) return;
+        e.preventDefault();
+        const r = card.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+        card.classList.toggle("drop-after", after);
+        card.classList.toggle("drop-before", !after);
+      });
+      card.addEventListener("dragleave", () => card.classList.remove("drop-before", "drop-after"));
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        if (!dragged || dragged === card.dataset.c) return;
+        const r = card.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+        const from = idx(dragged);
+        let to = idx(card.dataset.c) + (after ? 1 : 0);
+        if (from < to) to -= 1;
+        moveCharacter(dragged, to);
+      });
+    });
   }
 
   function tile(k, v, d, accent) {
