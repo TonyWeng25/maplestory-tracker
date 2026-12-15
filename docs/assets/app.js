@@ -1141,7 +1141,7 @@
       if (!has(now) || !has(before)) return "";
       const d = now - before, cls = d > 0 ? "up" : d < 0 ? "down" : "flat";
       const txt = d === 0 ? "= 0" : `${d > 0 ? "▲" : "▼"} ${int(Math.abs(d))}${pctOf && before ? ` (${d > 0 ? "+" : "−"}${nf1.format(Math.abs(d) / before * 100)}%)` : ""}`;
-      return `<span class="chg ${cls}" title="${prevNote}">${txt}</span>`;
+      return `<span class="chg ${cls}" title="Net change ${prevNote} (arrivals minus characters who left the leaderboards)">${txt}</span>`;
     };
     const sumPrev = (rows, k) => (rows.length && rows.every((r) => r.prev && has(r.prev[k]))
       ? rows.reduce((a, r) => a + r.prev[k], 0) : null);
@@ -1176,7 +1176,7 @@
     ].map(([k, v, d]) => `<div class="eyebrow">${k}</div>${v}<div class="d">${d}</div>`);
     const moversHtml = (m) => (m.movers.length ? `
       <h2>This week's changes · Lv ${lab(m.T)}</h2>
-      <p class="hint">Classes with the most new characters at this level ${prevNote}</p>
+      <p class="hint">Classes with the biggest net change at this level ${prevNote}</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Class</th><th>Lv ${lab(m.T)}</th><th>Change</th></tr></thead>
         <tbody>${m.movers.slice(0, 5).map((j) => `<tr><td>${tracked.has(j.key) ? "<b>" + esc(j.key) + "</b>" : esc(j.key)}</td>
@@ -1201,7 +1201,7 @@
           <div><h2 style="font-size:24px">Who plays what at endgame?</h2>
             <p class="hint">Characters per class reaching a level, from the official class leaderboards (counted every Thursday by a search that starts from the previous week's counts).</p>
             ${R.complete === false ? `<p class="hint" style="color:var(--bad)">Partial snapshot: some classes are still missing. The weekly job completes it in catch-up passes (Thursday and Friday), or run the workflow by hand.</p>` : ""}
-            ${R.prev_date ? `<p class="hint">▲ ▼ = change ${prevNote}.</p>` : ""}</div>
+            ${R.prev_date ? `<p class="hint">▲ ▼ = net change ${prevNote}: characters who reached the level, minus characters who left the leaderboards (deleted or banned). Small drops are possible.</p>` : ""}</div>
         </div>
       </section>
       <div class="kpis section">${kpis(m, true).map((h, i) => `<section class="card kpi reveal" style="--i:${i + 1}" data-kpi="${i}">${h}</section>`).join("")}</div>

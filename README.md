@@ -50,6 +50,9 @@ of my class?* and *who plays what at endgame?*
   Culvert per week side by side (grouped bars) and a summary table; the period selector can be **pinned**.
 - **GMS Insights** — endgame population per class and world (Lv 260+ to 300), with a level selector that can be
   **pinned**, and the change since the previous week (▲ ▼) on every count, plus the classes that moved most.
+  The change is a *net* one: characters who reached the level minus characters who left the leaderboards
+  (deleted or banned), so a small drop is real, not a bug. A level bracket added mid-week is filled in
+  without recounting the levels already measured that week (one week = one day of measurement).
 - Light / dark theme, phone layout, demo mode with simulated data.
 
 ## Analysis notebooks
@@ -84,6 +87,7 @@ maplestory-tracker/
 │   ├── collector.py            9 boards + leaderboard neighbours → 1 snapshot / character / day
 │   ├── insights.py             class peers + GMS demographics (interpolation search)
 │   ├── db.py                   SQLite schema, migrations, analysis views
+│   ├── fixes/                  one-off corrections of stored data, applied once by the next run
 │   ├── levels.py               EXP table 1→300, %, projections
 │   ├── export.py               dashboard JSON, Excel, CSV
 │   └── demo.py                 simulated history (separate database)

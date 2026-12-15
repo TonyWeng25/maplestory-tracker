@@ -113,7 +113,11 @@ def cmd_update(a):
         logging.error("No character collected.")
         return 1
     if not any(s["stored"] for s in snaps):
-        logging.info("Nothing new from Nexon: peers and exports left as they are.")
+        if db.FIXES_APPLIED:                     # a stored-data fix was applied: publish it
+            logging.info("Data fixes applied (%s): exporting.", ", ".join(db.FIXES_APPLIED))
+            cmd_export(a)
+        else:
+            logging.info("Nothing new from Nexon: peers and exports left as they are.")
         return 0
     code = 0
     try:

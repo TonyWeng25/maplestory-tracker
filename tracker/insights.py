@@ -173,6 +173,21 @@ def threshold_counts(board: _Board, previous: dict | None = None) -> dict:
     return out
 
 
+def _keep_order(conn, day: str, region: str, scope: str, key: str) -> None:
+    """Counts must not grow with the level (300+ <= 295+ <= ... <= 260+). A level filled in on another
+    day than its neighbours can break that by a few characters: clamp it between them."""
+    cols = [f"ge_{t}" for t in sorted(THRESHOLDS)]            # 260 ... 300
+    row = conn.execute(f"SELECT {', '.join(cols)} FROM demographics WHERE snapshot_date=? AND region=? "
+                       "AND scope=? AND key=?", (day, region, scope, key)).fetchone()
+    vals, out = list(row), list(row)
+    for i in range(1, len(vals)):                               # never above the level below it
+        if out[i] is not None and out[i - 1] is not None and out[i] > out[i - 1]:
+            out[i] = out[i - 1]
+    if out != vals:
+        conn.execute(f"UPDATE demographics SET {', '.join(f'{c}=?' for c in cols)} WHERE snapshot_date=? "
+                     "AND region=? AND scope=? AND key=?", (*out, day, region, scope, key))
+
+
 class Blocked(NexonError):
     pass
 
@@ -235,11 +250,17 @@ def collect_demographics(client: NexonClient, conn, day: str | None = None, jobs
                               f"rate-limiting this IP. {stored} boards stored this run.") from exc
             continue
         names = ["total", *(f"ge_{t}" for t in THRESHOLDS)]   # named: column order differs in migrated DBs
+        # A row already stored this week only gets its missing levels (e.g. a level bracket added
+        # mid-week): the levels counted earlier keep their value, or one week would mix two dates
+        # and the board would appear to lose characters it had already counted.
         conn.execute(
-            f"INSERT OR REPLACE INTO demographics (snapshot_date, region, scope, key, {', '.join(names)}) "
-            f"VALUES (?, ?, ?, ?, {', '.join('?' * len(names))})",
+            f"INSERT INTO demographics (snapshot_date, region, scope, key, {', '.join(names)}) "
+            f"VALUES (?, ?, ?, ?, {', '.join('?' * len(names))}) "
+            "ON CONFLICT (snapshot_date, region, scope, key) DO UPDATE SET "
+            + ", ".join(f"{n} = COALESCE(demographics.{n}, excluded.{n})" for n in names),
             (day, client.region, scope, key, *(c[n] for n in names)),
         )
+        _keep_order(conn, day, client.region, scope, key)
         conn.commit()                              # commit per board: nothing is lost if the job is killed
         stored += 1
         log.info("  %-18s total %7s · 260+ %5s · 285+ %5s · 300 %3s · %2s calls, %3.0f s%s",

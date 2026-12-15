@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -198,6 +199,44 @@ def _migrate(conn) -> None:
         conn.commit()
     if cols:
         _thursday_weeks(conn)                      # weeks start on Thursday (Dec 2026)
+    _data_fixes(conn)
+
+
+FIXES_DIR = Path(__file__).with_name("fixes")
+FIXES_APPLIED: list[str] = []   # fixes that changed data in this process (the caller then re-exports)
+
+
+def _data_fixes(conn) -> None:
+    """One-off corrections of stored data (tracker/fixes/*.json), each applied once.
+
+    A demographics fix restores the given columns of a week's rows, then keeps Lv 295 between
+    Lv 300 and Lv 290 (it may have been counted on another day than the restored columns)."""
+    if not FIXES_DIR.is_dir():
+        return
+    conn.execute("CREATE TABLE IF NOT EXISTS data_fixes (name TEXT PRIMARY KEY, applied_at TEXT)")
+    done = {r[0] for r in conn.execute("SELECT name FROM data_fixes")}
+    for f in sorted(FIXES_DIR.glob("*.json")):
+        if f.stem in done:
+            continue
+        fix = json.loads(f.read_text(encoding="utf-8"))
+        changes = conn.total_changes
+        if fix.get("table") == "demographics":
+            day = fix["snapshot_date"]
+            for r in fix["rows"]:
+                cols = [c for c in r if c not in ("region", "scope", "key")]
+                conn.execute(
+                    f"UPDATE demographics SET {', '.join(f'{c}=?' for c in cols)} "
+                    "WHERE snapshot_date=? AND region=? AND scope=? AND key=?",
+                    (*(r[c] for c in cols), day, r["region"], r["scope"], r["key"]))
+            conn.execute("UPDATE demographics SET ge_295 = MAX(MIN(ge_295, ge_290), ge_300) "
+                         "WHERE snapshot_date=? AND ge_295 IS NOT NULL AND ge_290 IS NOT NULL AND ge_300 IS NOT NULL",
+                         (day,))
+        changed = conn.total_changes > changes      # a database without that week: nothing to publish
+        conn.execute("INSERT INTO data_fixes VALUES (?, ?)",
+                     (f.stem, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        conn.commit()
+        if changed:
+            FIXES_APPLIED.append(f.stem)
 
 
 def week_start(d: date) -> date:

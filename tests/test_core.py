@@ -542,6 +542,10 @@ def test_update_skips_exports_when_nothing_is_new(tmp_path, monkeypatch):
     assert cli.cmd_update(A()) == 0 and exported == []
     monkeypatch.setattr(collector, "collect", lambda *a, **k: [{"stored": True}])
     assert cli.cmd_update(A()) == 0 and exported == [2, 1]
+    exported.clear()                                   # nothing new, but a data fix changed stored data
+    monkeypatch.setattr(collector, "collect", lambda *a, **k: [{"stored": False}])
+    monkeypatch.setattr(db, "FIXES_APPLIED", ["some-fix"])
+    assert cli.cmd_update(A()) == 0 and exported == [1]
 
 
 # ---------------------------------------------------------------- Culvert entry from the dashboard (issue form)
@@ -649,3 +653,57 @@ def test_weekly_insights_keep_one_snapshot_per_week(tmp_path, monkeypatch):
     monkeypatch.setattr(nexon, "FINAL_JOBS", jobs)
     hist = export.build_insights(tmp_path / "t.db")["regions"]["eu"]["history"]
     assert [h["d"] for h in hist] == ["2026-12-10", "2026-12-17"]                    # one point per week
+
+
+def test_backfilled_level_keeps_the_week_counts(tmp_path):
+    """Adding a level bracket mid-week fills only that level: the counts already measured for the week
+    stay as they were (recounting them days later mixed two dates and showed false drops)."""
+    from tracker import insights
+    board = {"rows": [{"rank": i, "level": 300 - i // 10, "exp": 0} for i in range(1, 501)]}
+
+    class C:
+        region, calls = "eu", 0
+        def stats(self): return "test"
+        def slice(self, b, start, **kw):
+            return len(board["rows"]), board["rows"][start - 1:start + 9]
+
+    conn = db.connect(tmp_path / "t.db")
+    insights.collect_demographics(C(), conn, day="2026-12-10", jobs=["Hero"])
+    before = dict(conn.execute("SELECT * FROM demographics WHERE key='Hero'").fetchone())
+    conn.execute("UPDATE demographics SET ge_295 = NULL"); conn.commit()     # as when Lv 295 was added
+    del board["rows"][:15]                                                    # 15 characters left the board
+    insights.collect_demographics(C(), conn, day="2026-12-15", jobs=["Hero"])
+    after = dict(conn.execute("SELECT * FROM demographics WHERE key='Hero'").fetchone())
+    assert after["snapshot_date"] == "2026-12-10"
+    for k in ("total", "ge_260", "ge_270", "ge_280", "ge_285", "ge_290", "ge_300"):
+        assert after[k] == before[k], k                                       # untouched
+    assert after["ge_300"] <= after["ge_295"] <= after["ge_290"]              # new value filled, in order
+
+
+def test_keep_order_clamps_a_level_counted_another_day(tmp_path):
+    from tracker import insights
+    conn = db.connect(tmp_path / "t.db")
+    conn.execute("INSERT INTO demographics (snapshot_date, region, scope, key, total, ge_260, ge_270, ge_280, "
+                 "ge_285, ge_290, ge_295, ge_300) VALUES ('2026-12-10','eu','job','Hero',900,500,300,120,60,30,33,5)")
+    insights._keep_order(conn, "2026-12-10", "eu", "job", "Hero")
+    assert conn.execute("SELECT ge_295 FROM demographics").fetchone()[0] == 30
+
+
+def test_data_fix_applied_once(tmp_path, monkeypatch):
+    import json
+    fixes = tmp_path / "fixes"; fixes.mkdir()
+    (fixes / "f1.json").write_text(json.dumps({"table": "demographics", "snapshot_date": "2026-12-10", "rows": [
+        {"region": "eu", "scope": "world", "key": "Luna", "ge_290": 450, "ge_300": 14}]}))
+    path = tmp_path / "t.db"
+    conn = db.connect(path)
+    conn.execute("INSERT INTO demographics (snapshot_date, region, scope, key, ge_290, ge_295, ge_300) "
+                 "VALUES ('2026-12-10','eu','world','Luna',444,500,13)"); conn.commit(); conn.close()
+    monkeypatch.setattr(db, "FIXES_DIR", fixes)
+    monkeypatch.setattr(db, "FIXES_APPLIED", [])
+    conn = db.connect(path)
+    assert tuple(conn.execute("SELECT ge_290, ge_295, ge_300 FROM demographics").fetchone()) == (450, 450, 14)
+    assert db.FIXES_APPLIED == ["f1"]
+    conn.execute("UPDATE demographics SET ge_290 = 1"); conn.commit(); conn.close()
+    db.FIXES_APPLIED.clear()
+    conn = db.connect(path)                                                   # not applied twice
+    assert conn.execute("SELECT ge_290 FROM demographics").fetchone()[0] == 1 and db.FIXES_APPLIED == []
