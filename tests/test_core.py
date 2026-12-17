@@ -749,3 +749,19 @@ def test_rivals_above_and_below_with_catch_up_dates():
     chaser = r["below"][0]
     assert chaser["gap"] == -60 and chaser["closing"] == 20 - 100 < 0                  # falls behind
     assert [t["gap"] for t in slow["trail"]] == [800, 150]
+
+
+def test_insights_class_trend_is_aligned_on_complete_weeks(tmp_path, monkeypatch):
+    from tracker import export, nexon
+    monkeypatch.setattr(nexon, "FINAL_JOBS", ["Hero", "Paladin"])
+    conn = db.connect(tmp_path / "t.db")
+    rows = [("2026-12-03", "Hero", 10), ("2026-12-03", "Paladin", 5), ("2026-12-10", "Hero", 12),
+            ("2026-12-10", "Paladin", 4), ("2026-12-17", "Hero", 13)]                  # 17 Dec: partial week
+    for d, k, n in rows:
+        conn.execute("INSERT INTO demographics (snapshot_date, region, scope, key, total, ge_260) VALUES (?,?,?,?,?,?)",
+                     (d, "eu", "job", k, 100, n))
+    conn.commit(); conn.close()
+    t = export.build_insights(tmp_path / "t.db")["regions"]["eu"]["trend"]
+    assert t["weeks"] == ["2026-12-03", "2026-12-10"]
+    assert t["jobs"]["Hero"]["ge_260"] == [10, 12] and t["jobs"]["Paladin"]["ge_260"] == [5, 4]
+    assert t["jobs"]["Hero"]["ge_300"] == [None, None]

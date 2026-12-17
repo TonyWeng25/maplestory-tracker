@@ -1561,7 +1561,7 @@
         .map((j) => ({ ...j, d: j[key] - j.prev[key] })).sort((a, b) => b.d - a.d || b[key] - a[key]);
       return { T, key, jobs, sumJobs, lead: jobs[0], levelPrev: sumPrev(R.jobs, key), movers };
     }
-    const S = { m: model(state.threshold), mode: null };   // current model, read by the chart callbacks
+    const S = { m: model(state.threshold), mode: null, ct: "share", hidden: new Set() };   // current model, read by the chart callbacks
 
     // `animate`: first display counts up (render() runs countUp); a level change just shows the new values
     const kpis = (m, animate = false) => [
@@ -1633,9 +1633,80 @@
             <div class="chart" style="height:200px"><canvas id="ins-trend"></canvas></div>
           </section>
         </div>
-      </div>`;
+      </div>
+      <section class="card section reveal class-trend" style="--i:9">
+        <div class="card-head"><div><div class="eyebrow">Over time</div><h2 data-ins="ct-title">Class trends · Lv ${lab(m.T)}</h2>
+          <p class="hint">Weekly snapshots · the most played classes at this level, plus yours (★, thicker) · click a name to hide it</p></div>
+          <div class="seg ct-mode" role="group" aria-label="Measure">
+            <button data-ct="share" class="${S.ct === "share" ? "on" : ""}" aria-pressed="${S.ct === "share"}">Share</button>
+            <button data-ct="count" class="${S.ct === "count" ? "on" : ""}" aria-pressed="${S.ct === "count"}">Characters</button></div></div>
+        <div class="ct-grid">
+          <div><div class="ct-legend" data-ct-legend></div><div class="chart" style="height:340px"><canvas id="ins-classtrend"></canvas></div></div>
+          <div data-ct-side></div>
+        </div>
+      </section>`;
 
     const barColors = (m) => m.jobs.map((j) => (tracked.has(j.key) ? css("--maple-1") : rgba("#8b6cff", .55)));
+
+    // ---- class trends: share (or count) of each class among the characters at the level, week by week
+    const CT_COLORS = ["#338ced", "#ff8a3d", "#22c55e", "#e879f9", "#f59e0b", "#06b6d4", "#ef4444", "#8b5cf6", "#84cc16", "#ec4899", "#14b8a6", "#94a3b8"];
+    function classTrend(m) {
+      const t = R.trend || { weeks: [], jobs: {} }, weeks = t.weeks;
+      const totals = weeks.map((_, i) => Object.values(t.jobs).reduce((a, j) => a + (j[m.key]?.[i] || 0), 0));
+      const val = (j, i) => {
+        const v = t.jobs[j]?.[m.key]?.[i];
+        if (!has(v)) return null;
+        return S.ct === "share" ? (totals[i] ? v / totals[i] * 100 : null) : v;
+      };
+      const top = m.jobs.filter((j) => has(j[m.key])).slice(0, 8).map((j) => j.key);
+      const keys = [...top, ...[...tracked].filter((k) => !top.includes(k) && t.jobs[k])];
+      const color = new Map(keys.map((k, i) => [k, CT_COLORS[i % CT_COLORS.length]]));
+      // Biggest moves in share since the first week with a value at this level (all classes)
+      const firstI = totals.findIndex((x) => x > 0), lastI = totals.length - 1;
+      const shareAt = (j, i) => { const v = t.jobs[j]?.[m.key]?.[i]; return has(v) && totals[i] ? v / totals[i] * 100 : null; };
+      const moves = firstI >= 0 && lastI > firstI ? Object.keys(t.jobs).map((j) => ({ j, a: shareAt(j, firstI), b: shareAt(j, lastI) }))
+        .filter((x) => x.a !== null && x.b !== null).map((x) => ({ ...x, d: x.b - x.a })).sort((x, y) => y.d - x.d) : [];
+      return { weeks, keys, color, val, moves, from: weeks[firstI], to: weeks[lastI] };
+    }
+    function drawClassTrend() {
+      const card = view.querySelector(".class-trend");
+      if (!card) return;
+      const m = S.m, ct = classTrend(m);
+      card.querySelector('[data-ins="ct-title"]').textContent = `Class trends · Lv ${lab(m.T)}`;
+      card.querySelector("[data-ct-legend]").innerHTML = ct.keys.map((k) => `<button class="ct-key ${S.hidden.has(k) ? "off" : ""} ${tracked.has(k) ? "mine" : ""}"
+        style="--c:${ct.color.get(k)}" data-ct-key="${esc(k)}" aria-pressed="${!S.hidden.has(k)}">${tracked.has(k) ? "★ " : ""}${esc(k)}</button>`).join("");
+      const tiny = (v) => Math.abs(v) < 0.005;
+      const pp = (v) => (tiny(v) ? "≈ 0 pt" : `${v > 0 ? "+" : "−"}${nf2.format(Math.abs(v))} pt`);
+      const list = (arr) => arr.map((x) => `<li><span>${tracked.has(x.j) ? "<b>" + esc(x.j) + "</b>" : esc(x.j)}</span>
+        <span class="num">${nf2.format(x.b)}%</span><span class="chg ${tiny(x.d) ? "flat" : x.d > 0 ? "up" : "down"} num">${pp(x.d)}</span></li>`).join("");
+      card.querySelector("[data-ct-side]").innerHTML = ct.moves.length ? `
+        <div class="rv-head"><span>Rising since ${dshort(ct.from)}</span><span>share · change</span></div><ul class="ct-moves">${list(ct.moves.slice(0, 4))}</ul>
+        <div class="rv-head" style="margin-top:16px"><span>Falling</span><span></span></div><ul class="ct-moves">${list(ct.moves.slice(-4).reverse())}</ul>
+        <p class="hint" style="margin-top:10px">Change in share of the Lv ${lab(m.T)} population (percentage points), ${plural(ct.weeks.length, "weekly snapshot")}.</p>`
+        : `<p class="empty">Rising and falling classes appear with two weekly snapshots counted at Lv ${lab(m.T)}.</p>`;
+      const datasets = ct.keys.map((k) => line(k, ct.color.get(k), ct.weeks.map((w, i) => ({ x: w, y: ct.val(k, i) })),
+        { borderWidth: tracked.has(k) ? 3.5 : 2, pointRadius: ct.weeks.length < 20 ? (tracked.has(k) ? 4 : 3) : 0, hidden: S.hidden.has(k), cubicInterpolationMode: "default" }));
+      const yFmt = S.ct === "share" ? (v) => nf1.format(v) + "%" : int;
+      const chart = Chart.getChart(document.getElementById("ins-classtrend"));
+      if (chart) {                       // level or measure change: new lines in the same chart (they animate)
+        datasets.forEach((d, i) => {     // a class already drawn keeps its dataset object, so its line moves
+          const old = chart.data.datasets.find((x) => x.label === d.label);
+          if (old) datasets[i] = Object.assign(old, { data: d.data, borderColor: d.borderColor, backgroundColor: d.backgroundColor,
+            pointBackgroundColor: d.pointBackgroundColor, borderWidth: d.borderWidth, pointRadius: d.pointRadius, hidden: d.hidden });
+        });
+        chart.data.datasets = datasets;
+        chart.options.scales.y.ticks.callback = yFmt;
+        chart.update();
+        return;
+      }
+      const o = baseOptions({ yFmt, tip: (ctx) => ` ${ctx.dataset.label}: ${S.ct === "share" ? nf2.format(ctx.parsed.y) + "%" : plural(ctx.parsed.y, "character")}` });
+      Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 });
+      o.interaction = { mode: "nearest", axis: "xy", intersect: false };
+      o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x);
+      o.scales.y.ticks.callback = yFmt;
+      mount("ins-classtrend", { type: "line", data: { datasets }, options: o },
+        { empty: "The trend appears once two complete weekly snapshots are stored." });
+    }
     const trendPoints = (m) => (R.history || []).map((r) => ({ x: r.d, y: r[m.key] }));
     function draw() {
       const m0 = S.m;
@@ -1662,6 +1733,20 @@
         { fill: "start", backgroundColor: gradientFill(css("--maple-2") || "#ff4d8d") })] },
         options: (() => { const o = baseOptions({ yFmt: int }); Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */ return o; })() },
       { empty: "The trend appears once two complete weekly snapshots are stored." });
+      drawClassTrend();
+      const card = view.querySelector(".class-trend");
+      card.addEventListener("click", (e) => {
+        const mode = e.target.closest("[data-ct]"), key = e.target.closest("[data-ct-key]");
+        if (mode && mode.dataset.ct !== S.ct) {
+          S.ct = mode.dataset.ct;
+          card.querySelectorAll("[data-ct]").forEach((b) => { const on = b === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+          drawClassTrend();
+        } else if (key) {
+          const k = key.dataset.ctKey;
+          S.hidden.has(k) ? S.hidden.delete(k) : S.hidden.add(k);
+          drawClassTrend();
+        }
+      });
     }
     function showBody(T) {
       const body = view.querySelector("[data-ins-body]");
@@ -1694,6 +1779,7 @@
       }
       const trend = Chart.getChart(document.getElementById("ins-trend"));
       if (trend) { trend.data.datasets[0].data = trendPoints(m); trend.data.datasets[0].label = `Lv ${lab(T)}`; trend.update(); }
+      drawClassTrend();
     }
 
     view.innerHTML = `<div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">

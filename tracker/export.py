@@ -320,8 +320,19 @@ def build_insights(db_path=db.DEFAULT_DB) -> dict:
             "worlds": [{"key": r.key, **{c: _clean(getattr(r, c)) for c in cols}, "prev": prev_of.get(("world", r.key))}
                        for r in cur[cur.scope == "world"].itertuples()],
             "history": [{k: _clean(v) for k, v in r.items()} for r in hist.to_dict("records")],
+            # Per-class counts of every complete week, aligned on `weeks` (class popularity over time)
+            "trend": _class_trend(d, complete, cols),
             "tracked_jobs": sorted(tracked[tracked.region == region].job.dropna().unique().tolist()),
         }
+    return out
+
+
+def _class_trend(d: pd.DataFrame, weeks: list[str], cols: list[str]) -> dict:
+    jobs = d[(d.scope == "job") & d.snapshot_date.isin(weeks)]
+    out = {"weeks": list(weeks), "jobs": {}}
+    for key, g in jobs.groupby("key"):
+        g = g.set_index("snapshot_date").reindex(weeks)
+        out["jobs"][key] = {c: [_clean(v) for v in g[c].tolist()] for c in cols}
     return out
 
 
