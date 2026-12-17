@@ -707,3 +707,22 @@ def test_data_fix_applied_once(tmp_path, monkeypatch):
     db.FIXES_APPLIED.clear()
     conn = db.connect(path)                                                   # not applied twice
     assert conn.execute("SELECT ge_290 FROM demographics").fetchone()[0] == 1 and db.FIXES_APPLIED == []
+
+
+def test_pace_range_frames_the_projection():
+    """Slowest / fastest 7-day pace over the last 30 days; a missed day is shared out, not a zero."""
+    import pandas as pd
+    from tracker import export
+    days = pd.date_range("2026-11-01", periods=40, freq="D").strftime("%Y-%m-%d")
+    gains = [10 if i < 20 else 30 for i in range(40)]           # slow first, then 3x faster
+    total = pd.Series(gains).cumsum() + 1_000
+    hist = pd.DataFrame({"snapshot_date": days, "total_exp": total})
+    hist = hist.drop(index=[35]).reset_index(drop=True)         # one missed snapshot
+    slow, fast = export.pace_range(hist)
+    assert (slow, fast) == (10, 30)
+    slow15, _ = export.pace_range(hist, days=15)                # only windows ending in the last 15 days
+    assert 10 < slow15 < 30
+    assert export.pace_range(hist.iloc[:1]) == (None, None)
+    # Two snapshots only: one window, slow == fast
+    s2, f2 = export.pace_range(hist.iloc[:2])
+    assert s2 == f2 == 10

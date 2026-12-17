@@ -570,3 +570,11 @@ tbody tr:hover { background: var(--surface-2); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Level forecast (projection with a range) */
+.forecast .fc-tiles { margin: 14px 0 8px; }
+.fc-seg { flex-wrap: wrap; }
+.fc-seg button { padding: 6px 12px; font-size: 12.5px; }
+.fc-seg button.on { background: var(--maple); color: #fff; }
+.eta-range { color: var(--text-muted); font-weight: 600; white-space: nowrap; }
+.goal-range { white-space: nowrap; color: var(--text-secondary); font-variant-numeric: tabular-nums; }

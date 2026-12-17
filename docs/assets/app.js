@@ -553,7 +553,7 @@
               <span class="pct num">${Lt.exp_pct === null ? "MAX" : counter(p, "pct2")}</span></div>
             <div class="xp" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><i data-w="${Math.min(100, p)}"></i></div>
             <div class="xp-caption">${Lt.level >= 300 ? "<span>Max level reached</span>"
-              : `<span>${big(Lt.exp)} EXP in level</span><span>${big(next.exp_left)} to Lv ${next.target}${next.date ? ` · ETA ${dshort(next.date)}` : ""}</span>`}</div>
+              : `<span>${big(Lt.exp)} EXP in level</span><span>${big(next.exp_left)} to Lv ${next.target}${next.date ? ` · ETA ${dwhen(next.date)}` : ""}${etaRange(next)}</span>`}</div>
           </div>
         </section>
 
@@ -626,6 +626,8 @@
         </section>
       </div>
 
+      ${forecastCard(c)}
+
       ${goalsCard(c)}
 
       <section class="card section reveal" style="--i:11">
@@ -649,6 +651,7 @@
     state.remount = () => { state.remounting = true; mountCharacterCharts(c, color); state.remounting = false; };
     mountCharacterCharts(c, color);
     mountBenchmark(c, color);
+    mountForecast(c, color);
     mountGoals(c);
     bindCulvertForm(c);
     watchRoster(view);
@@ -700,6 +703,111 @@
         ? "No Culvert score in this date range." : "No Culvert score yet — enter it weekly." });
   }
 
+  // ------------------------------------------------------------------ level forecast (projection with a range)
+  /** Lifetime EXP -> decimal level (294.55 = Lv 294 at 55 %), from the EXP table shipped in the JSON. */
+  function levelAt(total) {
+    const cum = state.data.exp_to_reach;
+    let lo = 1, hi = 300;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= total) lo = m; else hi = m - 1; }
+    if (lo >= 300) return 300;
+    return lo + (total - cum[lo]) / (cum[lo + 1] - cum[lo]);
+  }
+  /** Date (ISO) the character reaches `need` more EXP at `rate` EXP/day; null = never or beyond 30 years. */
+  function reachDate(c, need, rate) {
+    if (!(rate > 0)) return null;
+    const d = need / rate;
+    return d < 365 * 30 ? addDays(c.latest.snapshot_date, Math.round(d)) : null;
+  }
+  /** "9 Jan", or "9 Jan 2028" when the date is not in the current year. */
+  const dwhen = (s) => (s ? dshort(s) + (s.slice(0, 4) !== String(new Date().getUTCFullYear()) ? " " + s.slice(0, 4) : "") : "—");
+  /** "6–9 Jan", "30 Dec – 4 Jan", "6 Jan – later" (no date at the slowest pace). */
+  function rangeText(a, b) {
+    if (!a && !b) return "—";
+    if (a && b && a === b) return dwhen(a);
+    if (a && b && a.slice(0, 7) === b.slice(0, 7)) return `${Number(a.slice(8))}–${dwhen(b)}`;
+    return `${a ? dwhen(a) : "?"} – ${b ? dwhen(b) : "later"}`;
+  }
+  /** " (16 Dec – 22 Dec)" after an ETA, when the fastest and slowest paces give different dates. */
+  function etaRange(m) {
+    if (!m || m.reached || !m.date || !(m.date_fast || m.date_slow) || (m.date_fast === m.date && m.date_slow === m.date)) return "";
+    return ` <span class="eta-range" title="At your fastest / slowest 7-day pace">(${rangeText(m.date_fast, m.date_slow)})</span>`;
+  }
+
+  function forecastCard(c) {
+    const ms = (c.eta.milestones || []).filter((m) => !m.reached);
+    if (!ms.length || !state.data.exp_to_reach) return "";
+    const pick = (state.forecast || {})[c.name];
+    const T = ms.some((m) => m.target === pick) ? pick : ms[0].target;
+    return `<section class="card section reveal forecast" style="--i:9">
+      <div class="card-head"><div><div class="eyebrow">Projection</div><h2>Level forecast</h2>
+        <p class="hint">${c.pace.fast ? `Band: ${esc(c.pace.range_basis)}. Expected: ${esc(c.pace.basis)}.`
+          : "The band appears once there are a few days of history."}</p></div>
+        <div class="seg fc-seg" role="group" aria-label="Target level">${ms.map((m) =>
+          `<button data-fc="${m.target}" class="${m.target === T ? "on" : ""}" aria-pressed="${m.target === T}">Lv ${m.target}</button>`).join("")}</div></div>
+      <div class="tiles fc-tiles" data-fc-tiles></div>
+      <div class="chart" style="height:300px"><canvas id="ch-forecast"></canvas></div>
+    </section>`;
+  }
+
+  function mountForecast(c, color) {
+    const card = document.querySelector(".forecast");
+    if (!card) return;
+    const Lt = c.latest, cum = state.data.exp_to_reach, h = c.history;
+    const now = (cum[Lt.level] ?? 0) + (Lt.exp || 0), t0 = Lt.snapshot_date;
+    const { reference: mid, fast, slow } = c.pace;
+
+    function draw(T) {
+      const need = Math.max(0, cum[T] - now);
+      const dates = { fast: reachDate(c, need, fast), mid: reachDate(c, need, mid), slow: reachDate(c, need, slow) };
+      card.querySelector("[data-fc-tiles]").innerHTML = [
+        tile("Earliest", dwhen(dates.fast), fast ? `fastest pace · ${big(fast)}/day` : "not enough history", "linear-gradient(90deg,#4ade80,#22d3ee)"),
+        tile("Expected", dwhen(dates.mid), mid ? `${big(mid)}/day` : "no pace yet"),
+        tile("Latest", dates.slow ? dwhen(dates.slow) : (slow === 0 ? "never" : "—"),
+          slow ? `slowest pace · ${big(slow)}/day` : slow === 0 ? "slowest week: no EXP" : "not enough history", "linear-gradient(90deg,#fbbf24,#f87171)"),
+        tile("EXP left", big(need), `to Lv ${T}`, "linear-gradient(90deg,#8b6cff,#22d3ee)"),
+      ].join("");
+      // x axis: the last 30 days of history, then up to the latest arrival (capped at 3x the expected one)
+      const midDays = mid > 0 ? need / mid : 90;
+      const endDays = Math.min(Math.max(...[fast, mid, slow].filter((r) => r > 0).map((r) => need / r), 7), midDays * 3, 365 * 30);
+      const xEnd = addDays(t0, Math.ceil(endDays)), xStart = h.length ? [addDays(t0, -30), h[0].d].sort()[1] : t0;
+      const path = (rate) => {
+        if (!(rate > 0)) return [{ x: t0, y: levelAt(now) }, { x: xEnd, y: levelAt(now) }];
+        const days = Math.ceil(Math.min(need / rate, endDays)), n = Math.min(60, days);
+        const ks = [...new Set(Array.from({ length: n + 1 }, (_, i) => Math.round(days * i / n)))];
+        const pts = ks.map((k) => ({ x: addDays(t0, k), y: Math.min(T, levelAt(now + rate * k)) }));
+        if (pts.at(-1).x < xEnd) pts.push({ x: xEnd, y: pts.at(-1).y });   // reached: stays at the target
+        return pts;
+      };
+      const past = h.filter((r) => r.d >= xStart).map((r) => ({ x: r.d, y: r.lvl_dec }));
+      const band = rgba(color, .16), muted = css("--text-muted");
+      const datasets = [
+        line("History", color, past, { pointRadius: past.length < 40 ? 2.5 : 0 }),
+        line("Fastest pace", rgba(color, .55), path(fast), { borderWidth: 1.5, pointRadius: 0, borderDash: [2, 3], cubicInterpolationMode: "default" }),
+        line("Slowest pace", rgba(color, .55), path(slow), { borderWidth: 1.5, pointRadius: 0, borderDash: [2, 3], fill: "-1", backgroundColor: band, cubicInterpolationMode: "default" }),
+        line("Expected", color, path(mid), { borderWidth: 2.5, pointRadius: 0, borderDash: [7, 5], cubicInterpolationMode: "default" }),
+        line(`Lv ${T}`, muted, [{ x: xStart, y: T }, { x: xEnd, y: T }], { borderWidth: 1, pointRadius: 0, borderDash: [3, 4] }),
+      ];
+      if (!(fast > 0)) datasets.splice(1, 2);
+      const o = baseOptions({ yFmt: (v) => nf2.format(v), tip: (ctx) => ctx.dataset.label.startsWith("Lv ") ? null
+        : ` ${ctx.dataset.label}: Lv ${Math.floor(ctx.parsed.y)} · ${nf2.format((ctx.parsed.y % 1) * 100)}%` });
+      o.interaction = { mode: "nearest", intersect: false, axis: "x" };
+      o.plugins.tooltip.filter = (it) => !it.dataset.label.startsWith("Lv ");
+      Object.assign(o.scales.x, { min: xStart, max: xEnd });
+      if (endDays > 120) o.scales.x.time.unit = "month";
+      const lo = Math.min(...past.map((p) => p.y), levelAt(now));
+      Object.assign(o.scales.y, { min: Math.floor(lo * 10) / 10, max: T + Math.max(0.05, (T - lo) * 0.04) });
+      mount("ch-forecast", { type: "line", data: { datasets }, options: o });
+    }
+    card.querySelector(".fc-seg").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-fc]");
+      if (!b) return;
+      (state.forecast ||= {})[c.name] = Number(b.dataset.fc);
+      card.querySelectorAll("[data-fc]").forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
+      draw(Number(b.dataset.fc));
+    });
+    draw(Number(card.querySelector("[data-fc].on").dataset.fc));
+  }
+
   // ------------------------------------------------------------------ editable goals
   /** "4.5T", "4,5 t", "800B", "1.2e12", "4 500 000 000 000" -> number (EXP). */
   function parseExp(text) {
@@ -730,7 +838,8 @@
           Daily EXP defaults to your pace (${esc(c.pace.basis || "—")}) and accepts <code>4.5T</code>, <code>800B</code>…</p></div>
         <div class="goal-actions"><button class="btn" id="goal-add">+ Add projection</button><button class="btn" id="goal-reset">Reset</button></div></div>
       <div class="tbl-wrap"><table class="goals">
-        <thead><tr><th>Goal</th><th>EXP left</th><th>Daily EXP</th><th>Time (days)</th><th>Estimated date</th><th></th></tr></thead>
+        <thead><tr><th>Goal</th><th>EXP left</th><th>Daily EXP</th><th>Time (days)</th><th>Estimated date</th>
+          <th title="${esc(c.pace.range_basis || "")}">Range</th><th></th></tr></thead>
         <tbody id="goals-body"></tbody>
       </table></div>
     </section>`;
@@ -741,7 +850,7 @@
     if (!body) return;
     const Lt = c.latest, cum = state.data.exp_to_reach, pace = c.pace.reference;
     if (!cum) {      // data exported by an older version: editing needs the EXP table, shipped from the next snapshot
-      body.innerHTML = `<tr><td colspan="6" class="empty">Editable projections appear after the next daily snapshot.</td></tr>`;
+      body.innerHTML = `<tr><td colspan="7" class="empty">Editable projections appear after the next daily snapshot.</td></tr>`;
       return;
     }
     const base = new Date(Lt.snapshot_date + "T00:00:00Z");
@@ -764,9 +873,11 @@
               : `<button class="pill-auto custom" data-auto title="Back to your pace">×${nf1.format(ratio)} ↺</button>`}</td>
           <td><input class="gi gi-days num" type="number" min="1" step="1" value="${d === null ? "" : Math.max(1, Math.round(d))}" aria-label="Days" ${reached ? "disabled" : ""}></td>
           <td><input class="gi gi-date" type="date" min="${iso(new Date(base.getTime() + 864e5))}" value="${when}" aria-label="Estimated date" ${reached ? "disabled" : ""}></td>
+          <td class="goal-range">${reached ? "" : g.daily !== null ? `<span class="muted" title="Custom daily EXP: no range">—</span>`
+            : rangeText(reachDate(c, need, c.pace.fast), reachDate(c, need, c.pace.slow))}</td>
           <td><button class="icon-x" data-del title="Remove" aria-label="Remove projection">×</button></td>
         </tr>`;
-      }).join("") || `<tr><td colspan="6" class="empty">No projection — add one.</td></tr>`;
+      }).join("") || `<tr><td colspan="7" class="empty">No projection — add one.</td></tr>`;
     }
     function commit() { saveGoals(c, rows); draw(); }
 

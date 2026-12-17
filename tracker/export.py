@@ -52,28 +52,58 @@ def _pace_over(hist: pd.DataFrame, days: int) -> float | None:
     return (int(last.total_exp) - int(first.total_exp)) / span
 
 
+def pace_range(hist: pd.DataFrame, days: int = 30, window: int = 7) -> tuple[float | None, float | None]:
+    """Slowest and fastest `window`-day pace (EXP/day) among the windows ending in the last `days` days.
+
+    Lifetime EXP is put on a daily calendar (linear between snapshots, so a missed day is shared out),
+    then every 7-day stretch gives one pace. With less than 8 days of history the window shrinks to what
+    is there. The pair frames the projections: "at your slowest week" / "at your fastest week"."""
+    if len(hist) < 2:
+        return None, None
+    s = pd.Series(hist.total_exp.astype(float).values, index=pd.to_datetime(hist.snapshot_date))
+    s = s[~s.index.duplicated(keep="last")].sort_index().asfreq("D").interpolate("time")
+    w = max(1, min(window, len(s) - 1))
+    r = ((s - s.shift(w)) / w).dropna()
+    r = r[r.index > s.index[-1] - pd.Timedelta(days=days)]
+    if r.empty:
+        return None, None
+    return float(max(0.0, r.min())), float(max(0.0, r.max()))
+
+
 def pace_and_eta(hist: pd.DataFrame) -> tuple[dict, dict]:
     last = hist.iloc[-1]
     p7, p30, pall = _pace_over(hist, 7), _pace_over(hist, 30), _pace_over(hist, 10_000)
+    slow, fast = pace_range(hist)
     span = (pd.Timestamp(last.snapshot_date) - pd.Timestamp(hist.iloc[0].snapshot_date)).days
     basis, ref = f"last {min(30, span)} days", p30
     if ref is None and pd.notna(last.exp_week) and last.exp_week:
         # Only one snapshot so far: fall back on Nexon's weekly EXP board.
         ref, basis = float(last.exp_week) / 7, "estimate (Nexon weekly ranking)"
+    if slow is not None and ref and ref > 0:      # the range always contains the reference pace
+        slow, fast = min(slow, ref), max(fast, ref)
+    w = min(7, max(1, span))
     pace = {"per_day_7d": p7, "per_day_30d": p30, "per_day_all": pall,
-            "reference": ref, "basis": basis}
+            "reference": ref, "basis": basis, "slow": slow, "fast": fast,
+            "range_basis": (f"slowest and fastest {w}-day pace over the last {min(30, span)} days"
+                            if slow is not None else None)}
+
+    def when(left, rate):
+        """Date the remaining EXP is reached at `rate` EXP/day (None: never, or beyond 30 years)."""
+        if not rate or rate <= 0:
+            return None
+        d = left / rate
+        if d >= 365 * 30:                       # beyond 30 years: no date (and no date overflow)
+            return None
+        return (date.fromisoformat(last.snapshot_date) + timedelta(days=round(d))).isoformat()
 
     def eta(target):
         left = levels.exp_remaining(int(last.level), int(last.exp or 0), target)
         if left == 0:
-            return {"target": target, "exp_left": 0, "days": 0, "date": None, "reached": True}
-        if not ref or ref <= 0:
-            return {"target": target, "exp_left": left, "days": None, "date": None, "reached": False}
-        d = left / ref
-        if d >= 365 * 30:                       # beyond 30 years: no date (and no date overflow)
-            return {"target": target, "exp_left": left, "days": round(d, 1), "date": None, "reached": False}
-        when = date.fromisoformat(last.snapshot_date) + timedelta(days=round(d))
-        return {"target": target, "exp_left": left, "days": round(d, 1), "date": when.isoformat(), "reached": False}
+            return {"target": target, "exp_left": 0, "days": 0, "date": None, "reached": True,
+                    "date_fast": None, "date_slow": None}
+        days = round(left / ref, 1) if ref and ref > 0 else None
+        return {"target": target, "exp_left": left, "days": days, "date": when(left, ref), "reached": False,
+                "date_fast": when(left, fast), "date_slow": when(left, slow)}
 
     lvl = int(last.level)
     targets = sorted({min(lvl + 1, 300), *(t for t in (260, 270, 275, 280, 285, 290, 295, 300) if t > lvl)})
