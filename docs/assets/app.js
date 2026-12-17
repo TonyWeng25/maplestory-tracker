@@ -1644,9 +1644,72 @@
           <div><div class="ct-legend" data-ct-legend></div><div class="chart" style="height:340px"><canvas id="ins-classtrend"></canvas></div></div>
           <div data-ct-side></div>
         </div>
-      </section>`;
+      </section>
+      ${churnCard()}`;
 
     const barColors = (m) => m.jobs.map((j) => (tracked.has(j.key) ? css("--maple-1") : rgba("#8b6cff", .55)));
+
+    // ---- characters leaving the leaderboards (weekly Lv 290+ lists; independent of the level selector)
+    const C = R.churn;
+    const rate = (left, base) => (base ? nf2.format(left / base * 100) + "%" : "—");
+    function churnCard() {
+      if (!C) return "";
+      const head = `<div class="eyebrow">Leaderboard departures</div><h2>Who leaves the Lv ${C.min_level}+ rankings?</h2>`;
+      if (!C.weeks.length) {
+        const first = C.first, list1 = addDays(gmsWeek(), 7);
+        return `<section class="card section reveal churn" style="--i:10">${head}
+          <p class="hint">Every Thursday the weekly job lists all Lv ${C.min_level}+ characters of each world. A name missing the next week
+            has left the rankings (deleted, banned or renamed): a level never goes down.</p>
+          <p class="empty">${first ? `First list stored for the week of ${date(first)}: the first departure rate appears with the next one, on ${date(addDays(first, 7))}.`
+            : `The first list is taken on Thursday ${date(list1)}; the first departure rate appears a week later, on ${date(addDays(list1, 7))}.`}</p></section>`;
+      }
+      const L = C.weeks.at(-1), net = L.joined - L.left;
+      const span = L.days && L.days !== 7 ? ` (lists ${plural(L.days, "day")} apart)` : "";
+      const jobs = [...C.jobs].filter((j) => j.left > 0).sort((a, b) => b.left - a.left || b.left / b.base - a.left / a.base).slice(0, 8);
+      return `<section class="card section reveal churn" style="--i:10">
+        <div class="card-head"><div>${head}
+          <p class="hint">Week of ${date(L.from)} → ${date(L.to)}${span}: every Lv ${C.min_level}+ character of each world, compared name by name.
+            A missing name has left the rankings (deleted or banned); a level never goes down. Renames are matched and counted apart.</p></div></div>
+        <div class="tiles" style="margin-top:14px">
+          ${tile("Left the rankings", int(L.left), `${rate(L.left, L.base)} of ${int(L.base)} characters`, "linear-gradient(90deg,#fbbf24,#f87171)")}
+          ${tile(`New at Lv ${C.min_level}+`, int(L.joined), "reached the level (or came back)", "linear-gradient(90deg,#4ade80,#22d3ee)")}
+          ${tile("Net change", `${net > 0 ? "+" : net < 0 ? "−" : ""}${int(Math.abs(net))}`, "new minus departures")}
+          ${tile("Likely renames", int(L.renamed), "same class, world and EXP", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+        </div>
+        <div class="ct-grid">
+          <div><div class="rv-head"><span>Every week</span><span>left · new</span></div>
+            <div class="chart" style="height:260px"><canvas id="ins-churn"></canvas></div></div>
+          <div>
+            <div class="rv-head"><span>By world</span><span>left · rate</span></div>
+            <ul class="ct-moves">${Object.entries(L.worlds).map(([w, x]) => `<li><span>${esc(w)}</span><span class="num">${int(x.left)} / ${int(x.base)}</span>
+              <span class="num">${rate(x.left, x.base)}</span></li>`).join("")}</ul>
+            <div class="rv-head" style="margin-top:16px"><span>Classes with the most departures</span><span>left · rate</span></div>
+            ${jobs.length ? `<ul class="ct-moves">${jobs.map((j) => `<li><span>${tracked.has(j.key) ? "<b>" + esc(j.key) + "</b>" : esc(j.key)}</span>
+              <span class="num">${int(j.left)} / ${int(j.base)}</span><span class="num">${rate(j.left, j.base)}</span></li>`).join("")}</ul>`
+              : `<p class="empty">Nobody left this week.</p>`}
+          </div>
+        </div>
+      </section>`;
+    }
+    function drawChurn() {
+      if (!C || !C.weeks.length || !document.getElementById("ins-churn")) return;
+      const W = C.weeks;
+      mount("ins-churn", { type: "bar", data: { labels: W.map((w) => w.to), datasets: [
+        { label: "Left", data: W.map((w) => -w.left), ...barStyle(css("--bad") || "#ef4444"), borderRadius: 4, borderSkipped: false, maxBarThickness: 30 },
+        { label: "New", data: W.map((w) => w.joined), ...barStyle(css("--good") || "#22c55e"), borderRadius: 4, borderSkipped: false, maxBarThickness: 30 },
+      ] }, options: (() => {
+        const o = baseOptions({ time: false, yFmt: (v) => int(Math.abs(v)) });
+        o.scales.x.stacked = o.scales.y.stacked = true;
+        o.scales.x.ticks.callback = (_v, i) => dshort(W[i].to);
+        o.plugins.tooltip.callbacks.title = (it) => `Week of ${date(W[it[0].dataIndex].from)}`;
+        o.plugins.tooltip.callbacks.label = (ctx) => {
+          const w = W[ctx.dataIndex];
+          return ctx.datasetIndex === 0 ? ` Left: ${int(w.left)} (${rate(w.left, w.base)})` : ` New: ${int(w.joined)}`;
+        };
+        o.plugins.legend = { display: true, position: "bottom", labels: { color: css("--text-secondary"), usePointStyle: true, boxWidth: 8 } };
+        return o;
+      })() });
+    }
 
     // ---- class trends: share (or count) of each class among the characters at the level, week by week
     const CT_COLORS = ["#338ced", "#ff8a3d", "#22c55e", "#e879f9", "#f59e0b", "#06b6d4", "#ef4444", "#8b5cf6", "#84cc16", "#ec4899", "#14b8a6", "#94a3b8"];
@@ -1734,6 +1797,7 @@
         options: (() => { const o = baseOptions({ yFmt: int }); Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */ return o; })() },
       { empty: "The trend appears once two complete weekly snapshots are stored." });
       drawClassTrend();
+      drawChurn();
       const card = view.querySelector(".class-trend");
       card.addEventListener("click", (e) => {
         const mode = e.target.closest("[data-ct]"), key = e.target.closest("[data-ct-key]");

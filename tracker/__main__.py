@@ -97,6 +97,13 @@ def cmd_demographics(a):
                 code = code or (0 if r["stored"] else 1)
             else:
                 outcome = "complete" if r["stored"] else "already complete"
+                try:                             # the weekly list of Lv 290+ characters (departures)
+                    ro = insights.collect_roster(client, conn, deadline=deadline)
+                    outcome += (f" · Lv {insights.ROSTER_LEVEL}+ list: {ro['done'] + ro['stored']} world(s)"
+                                + (f", {ro['left']} left for the next pass" if ro["left"] else ""))
+                except NexonError as exc:            # the counts are stored: the next pass retries the list
+                    outcome += " · Lv 290+ list failed"
+                    _gh("warning", f"{region.upper()} Lv {insights.ROSTER_LEVEL}+ list: {exc}")
         except insights.Blocked as exc:
             r, outcome, code = {"done": "-", "stored": "-", "failed": "-", "left": "-"}, "blocked", 1
             _gh("error", f"{region.upper()} demographics: {exc}")

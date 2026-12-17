@@ -192,6 +192,54 @@ class Blocked(NexonError):
     pass
 
 
+# --------------------------------------------------------------------- project 4: leaderboard departures
+ROSTER_LEVEL = 290       # every character at or above this level is listed weekly (~1 800 in EU, ~180 requests)
+
+
+def collect_roster(client: NexonClient, conn, day: str | None = None, deadline: float | None = None) -> dict:
+    """List every Lv ROSTER_LEVEL+ character of each world of the region, once per GMS week.
+
+    Reads the world leaderboard from the top down to the week's Lv ROSTER_LEVEL+ count (taken from the
+    demographics of the same week, so it runs after them). A world is stored in one go, and only once a
+    week; a pass stopped by the deadline resumes at the next world. Returns {"stored", "done", "left"}."""
+    day = demographics_week(date.fromisoformat(day) if day else datetime.now(timezone.utc).date()).isoformat()
+    measured = datetime.now(timezone.utc).date().isoformat()
+    done = {r[0] for r in conn.execute("SELECT world_id FROM roster_runs WHERE snapshot_date=? AND region=?",
+                                       (day, client.region))}
+    worlds = [w for w in REGION_WORLDS.get(client.region, []) if w not in done]
+    out = {"stored": 0, "done": len(done), "left": 0}
+    for i, w in enumerate(worlds):
+        row = conn.execute(f"SELECT ge_{ROSTER_LEVEL} FROM demographics WHERE snapshot_date=? AND region=? "
+                           "AND scope='world' AND key=?", (day, client.region, world_name(w))).fetchone()
+        if not row or row[0] is None:                   # world not counted yet this week
+            out["left"] += 1
+            continue
+        if deadline is not None and time.monotonic() > deadline:
+            out["left"] += len(worlds) - i
+            break
+        expected, rows = int(row[0]), {}
+        board = _Board(client, "world", id=w)
+        start = 1
+        while start <= expected + PAGE_SIZE:            # one slice past the count: the board may have moved
+            page = board.at(start)
+            if not page:
+                break
+            for r in page:
+                if int(r["level"]) >= ROSTER_LEVEL:
+                    rows[str(r["characterName"])] = r
+            if int(page[-1]["level"]) < ROSTER_LEVEL:
+                break
+            start += PAGE_SIZE
+        conn.executemany("INSERT OR REPLACE INTO roster VALUES (?,?,?,?,?,?,?)",
+                         [(day, client.region, w, n, r.get("jobName"), int(r["level"]), _total(r)) for n, r in rows.items()])
+        conn.execute("INSERT OR REPLACE INTO roster_runs VALUES (?,?,?,?,?,?,?)",
+                     (day, client.region, w, ROSTER_LEVEL, expected, len(rows), measured))
+        conn.commit()
+        out["stored"] += 1
+        log.info("  roster %-8s %5s characters Lv %s+ (expected %s)", world_name(w), len(rows), ROSTER_LEVEL, expected)
+    return out
+
+
 def _previous_counts(conn, region: str, day: str) -> dict:
     """Latest counts stored before `day`, per (scope, key): the warm start of this week's search."""
     cols = ", ".join(f"d.ge_{t}" for t in THRESHOLDS)

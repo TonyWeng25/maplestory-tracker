@@ -765,3 +765,58 @@ def test_insights_class_trend_is_aligned_on_complete_weeks(tmp_path, monkeypatch
     assert t["weeks"] == ["2026-12-03", "2026-12-10"]
     assert t["jobs"]["Hero"]["ge_260"] == [10, 12] and t["jobs"]["Paladin"]["ge_260"] == [5, 4]
     assert t["jobs"]["Hero"]["ge_300"] == [None, None]
+
+
+def _roster_client(boards):
+    class C:
+        region, calls = "eu", 0
+        def stats(self): return "test"
+        def slice(self, board, start, **kw):
+            rows = boards[kw["id"]]
+            return len(rows), rows[start - 1:start + 9]
+    return C()
+
+
+def _world_rows(chars):
+    """chars: [(name, job, level)] -> leaderboard rows sorted by lifetime EXP."""
+    rows = [{"characterName": n, "jobName": j, "level": lv, "exp": e, "rank": 0} for n, j, lv, e in chars]
+    from tracker import levels
+    rows.sort(key=lambda r: -levels.total_exp(r["level"], r["exp"]))
+    for i, r in enumerate(rows, 1):
+        r["rank"] = i
+    return rows
+
+
+def test_roster_lists_lv290_once_a_week_and_churn_counts_departures(tmp_path, monkeypatch):
+    from tracker import export, insights, nexon
+    monkeypatch.setattr(nexon, "FINAL_JOBS", ["Hero"])
+    conn = db.connect(tmp_path / "t.db")
+
+    def week(day, luna, solis):
+        for key, chars in (("Luna", luna), ("Solis", solis)):
+            conn.execute("INSERT OR REPLACE INTO demographics (snapshot_date, region, scope, key, total, ge_290) "
+                         "VALUES (?, 'eu', 'world', ?, 999, ?)", (day, key, sum(c[2] >= 290 for c in chars)))
+        conn.execute("INSERT OR REPLACE INTO demographics (snapshot_date, region, scope, key, total, ge_260) "
+                     "VALUES (?, 'eu', 'job', 'Hero', 999, 1)", (day,))
+        conn.commit()
+        client = _roster_client({30: _world_rows(luna), 46: _world_rows(solis)})
+        return insights.collect_roster(client, conn, day=day)
+
+    low = [(f"Low{i}", "Hero", 285, 0) for i in range(30)]                 # below 290: never listed
+    w1_luna = [("A", "Hero", 295, 0), ("B", "Bishop", 291, 0), ("C", "Hero", 290, 10)] + low
+    w1_solis = [(f"S{i}", "Ren", 292, i) for i in range(23)] + low
+    r = week("2026-12-17", w1_luna, w1_solis)
+    assert r == {"stored": 2, "done": 0, "left": 0}
+    assert conn.execute("SELECT COUNT(*) FROM roster WHERE snapshot_date='2026-12-17'").fetchone()[0] == 26
+    assert week("2026-12-19", w1_luna, w1_solis)["stored"] == 0           # same week: not listed again
+    # Next week: B left, C renamed to C2 (same class, world, a bit more EXP), D reached 290
+    w2_luna = [("A", "Hero", 296, 0), ("C2", "Hero", 290, 20), ("D", "Hero", 290, 5)] + low
+    w2_solis = [(f"S{i}", "Ren", 292, i) for i in range(22)] + low      # S22 left
+    week("2026-12-24", w2_luna, w2_solis)
+    conn.close()
+    ch = export.build_insights(tmp_path / "t.db")["regions"]["eu"]["churn"]
+    wk = ch["weeks"][-1]
+    assert (wk["from"], wk["to"], wk["base"], wk["left"], wk["joined"], wk["renamed"]) == ("2026-12-17", "2026-12-24", 26, 2, 1, 1)
+    assert wk["worlds"]["Luna"] == {"base": 3, "left": 1, "joined": 1}
+    assert wk["worlds"]["Solis"] == {"base": 23, "left": 1, "joined": 0}
+    assert {j["key"]: j["left"] for j in ch["jobs"]} == {"Ren": 1, "Bishop": 1, "Hero": 0}

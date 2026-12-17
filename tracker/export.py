@@ -298,6 +298,7 @@ def build_insights(db_path=db.DEFAULT_DB) -> dict:
     conn = db.connect(db_path)
     demo = pd.read_sql_query("SELECT * FROM demographics ORDER BY snapshot_date", conn)
     tracked = pd.read_sql_query("SELECT DISTINCT job, region FROM characters", conn)
+    churn = {region: _churn(conn, region) for region in demo.region.unique()}
     conn.close()
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "regions": {}}
     cols = ["total", "ge_260", "ge_270", "ge_280", "ge_285", "ge_290", "ge_295", "ge_300"]
@@ -322,8 +323,59 @@ def build_insights(db_path=db.DEFAULT_DB) -> dict:
             "history": [{k: _clean(v) for k, v in r.items()} for r in hist.to_dict("records")],
             # Per-class counts of every complete week, aligned on `weeks` (class popularity over time)
             "trend": _class_trend(d, complete, cols),
+            "churn": churn.get(region),
             "tracked_jobs": sorted(tracked[tracked.region == region].job.dropna().unique().tolist()),
         }
+    return out
+
+
+RENAME_MAX_GAIN = 50e12     # a "left" and a "joined" character of the same class and world this close = a rename
+
+
+def _renames(left: pd.DataFrame, joined: pd.DataFrame) -> set[tuple[str, str]]:
+    """Pairs (old name, new name) that look like a rename: same class, same world, lifetime EXP the same or
+    slightly higher, and no other candidate on either side."""
+    pairs = [(a.name, b.name) for a in left.itertuples() for b in joined.itertuples()
+             if a.job == b.job and a.world_id == b.world_id and 0 <= b.total_exp - a.total_exp <= RENAME_MAX_GAIN]
+    olds = pd.Series([p[0] for p in pairs]).value_counts()
+    news = pd.Series([p[1] for p in pairs]).value_counts()
+    return {p for p in pairs if olds[p[0]] == 1 and news[p[1]] == 1}
+
+
+def _churn(conn, region: str) -> dict:
+    """Project 4 — characters leaving the Lv 290+ leaderboards, week after week.
+
+    Compares the weekly lists of every Lv 290+ character: a name on one list and missing from the next
+    has left the rankings (a level never goes down, so it cannot just drop below 290). Likely renames
+    (a departure and an arrival matching each other) are counted apart."""
+    from .insights import ROSTER_LEVEL
+    from .nexon import REGION_WORLDS
+    runs = pd.read_sql_query("SELECT * FROM roster_runs WHERE region=?", conn, params=(region,))
+    worlds = set(REGION_WORLDS.get(region, []))
+    weeks = sorted(d for d, g in runs.groupby("snapshot_date") if worlds and worlds <= set(g.world_id))
+    out = {"min_level": ROSTER_LEVEL, "first": weeks[0] if weeks else None, "weeks": [], "jobs": []}
+    if len(weeks) < 2:
+        return out
+    ros = pd.read_sql_query(f"SELECT * FROM roster WHERE region=? AND snapshot_date IN ({','.join('?' * len(weeks))})",
+                            conn, params=(region, *weeks))
+    measured = runs.groupby("snapshot_date").measured_on.max()
+    for a, b in zip(weeks, weeks[1:]):
+        A, B = ros[ros.snapshot_date == a], ros[ros.snapshot_date == b]
+        left, joined = A[~A.name.isin(B.name)], B[~B.name.isin(A.name)]
+        ren = _renames(left, joined)
+        left = left[~left.name.isin({p[0] for p in ren})]
+        joined = joined[~joined.name.isin({p[1] for p in ren})]
+        days = (date.fromisoformat(measured[b]) - date.fromisoformat(measured[a])).days
+        per_world = {world_name(w): {"base": int((A.world_id == w).sum()), "left": int((left.world_id == w).sum()),
+                                     "joined": int((joined.world_id == w).sum())} for w in sorted(worlds)}
+        out["weeks"].append({"from": a, "to": b, "days": days, "base": len(A), "left": len(left),
+                             "joined": len(joined), "renamed": len(ren), "worlds": per_world})
+        last_pair = (A, left, joined)
+    A, left, joined = last_pair
+    jobs = A.groupby("job").size().to_frame("base")
+    jobs["left"] = left.groupby("job").size().reindex(jobs.index).fillna(0).astype(int)
+    jobs["joined"] = joined.groupby("job").size().reindex(jobs.index).fillna(0).astype(int)
+    out["jobs"] = [{"key": k, **{c: int(v) for c, v in r.items()}} for k, r in jobs.sort_values("base", ascending=False).iterrows()]
     return out
 
 

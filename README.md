@@ -34,6 +34,7 @@ of my class?* and *who plays what at endgame?*
 | **Legion** level, raid power, rank (shared by every character of the account, see below) · **achievement** score · **fame** | Nexon rankings | daily |
 | **Class peers**: the ~100 characters ranked around each of yours | Nexon class ranking | daily |
 | **GMS demographics**: Lv 260/270/280/285/290/295/300 counts per class and world | Nexon class & world rankings | weekly |
+| **Leaderboard departures**: every Lv 290+ character of each world, listed by name | Nexon world rankings | weekly |
 | **Culvert score** | ✍️ entered by hand (no public source) | weekly |
 
 ## Dashboard
@@ -43,16 +44,29 @@ of my class?* and *who plays what at endgame?*
   progress and ranking tiles, level / EXP-per-day charts, class benchmark, the 4 rankings with your
   neighbours, Culvert, **editable goals** (change the goal level, the daily EXP, the time or the date
   and the others are recomputed; several projections side by side, saved in your browser), level-ups, history.
+  - **Level forecast** — the road to each milestone with a band: earliest date at your fastest 7-day pace, latest at
+    your slowest one (last 30 days), expected at your usual pace. The same range is shown next to the ETA and in the goals.
+  - **EXP calendar** — GitHub-style grid, one column per GMS week (Thursday → Wednesday), colours scaled on your own
+    days, level-ups ringed; active days, current and longest streak, best day.
+  - **Rivals** — the 3 characters just above you in your class ranking and the 2 just below: EXP gap, their pace,
+    when you pass them (or they pass you) at the current paces, and the gap over the last 2 weeks.
 - **Date range** — one control above the charts (**7D** by default · 14D · 30D · 3M · 6M · 1Y · All) sets every chart of
   the page at once; it is mirrored in the pinned bar and remembered by your browser. Options longer than the
   history so far are dimmed (they show the same as *All*). The weekly Culvert chart always shows at least 8 weeks.
 - **Compare** — EXP per day of every character on one chart, each one's share of the period's EXP (doughnut),
   Culvert per week side by side (grouped bars) and a summary table; the period selector can be **pinned**.
+- **Recap** — the GMS week (Thursday → Wednesday) in one page, final every Thursday: EXP of the account and of
+  each character, EXP per day, level-ups, Culvert, active days, class rank moves and automatic highlights;
+  ‹ › to browse past weeks. Week-on-week changes only against a fully tracked week.
 - **GMS Insights** — endgame population per class and world (Lv 260+ to 300), with a level selector that can be
   **pinned**, and the change since the previous week (▲ ▼) on every count, plus the classes that moved most.
   The change is a *net* one: characters who reached the level minus characters who left the leaderboards
   (deleted or banned), so a small drop is real, not a bug. A level bracket added mid-week is filled in
   without recounting the levels already measured that week (one week = one day of measurement).
+  **Class trends**: share (or number) of each class at the selected level, week after week, with the classes
+  rising and falling most. **Leaderboard departures**: the weekly job lists every Lv 290+ character of each world
+  (~180 extra requests in EU); a name missing the next week has left the rankings (deleted or banned — a level
+  never goes down). Likely renames (same class, world and EXP) are matched and counted apart. Per world and per class.
 - Light / dark theme, phone layout, demo mode with simulated data.
 
 ## Analysis notebooks
@@ -223,6 +237,8 @@ summary table of the run shows how many seconds each request took; above ~10 s, 
 | `weekly_manual` | 1 / character / week | Culvert score, note (week = Thursday to Wednesday, like the GMS weekly reset) |
 | `class_peers` | 1 / peer / day | the ~100 class-leaderboard neighbours of each character |
 | `demographics` | 1 / class or world / week | ranked characters and Lv 260/270/280/285/290/295/300 counts |
+| `roster` | 1 / Lv 290+ character / week | name, class, level, lifetime EXP (week = its Thursday) |
+| `roster_runs` | 1 / world / week | the list is complete: expected count, stored count, day it was read |
 | `v_progress` | 1 / character / day | + `level_decimal`, `exp_gained`, `exp_per_day` (`LAG` window functions) |
 | `v_peer_gains` | 1 / peer / day | peers' EXP gained between two captures |
 | `v_latest`, `v_level_ups` | — | latest snapshot, first day of each level |

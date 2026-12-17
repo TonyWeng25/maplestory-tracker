@@ -121,6 +121,29 @@ CREATE TABLE IF NOT EXISTS demographics (
     PRIMARY KEY (snapshot_date, region, scope, key)
 );
 
+-- Project 4 — who leaves the leaderboards: every Lv 290+ character of each world, once a week.
+-- A name present one week and absent the next has left the rankings (deleted, banned or renamed).
+CREATE TABLE IF NOT EXISTS roster (
+    snapshot_date  TEXT NOT NULL,          -- Thursday of the GMS week (like demographics)
+    region         TEXT NOT NULL,
+    world_id       INTEGER NOT NULL,
+    name           TEXT NOT NULL,
+    job            TEXT,
+    level          INTEGER,
+    total_exp      INTEGER,
+    PRIMARY KEY (snapshot_date, region, name)
+);
+CREATE TABLE IF NOT EXISTS roster_runs (     -- one row per world fully listed for a week
+    snapshot_date  TEXT NOT NULL,
+    region         TEXT NOT NULL,
+    world_id       INTEGER NOT NULL,
+    min_level      INTEGER NOT NULL,
+    expected       INTEGER,                -- Lv 290+ count of the world that week (demographics)
+    stored         INTEGER,
+    measured_on    TEXT,                   -- day the list was read
+    PRIMARY KEY (snapshot_date, region, world_id)
+);
+
 -- Daily EXP gain of every peer seen on two consecutive captures (matched by name + class)
 CREATE VIEW IF NOT EXISTS v_peer_gains AS
 SELECT
