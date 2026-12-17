@@ -20,6 +20,7 @@
     })(),
     remount: null,          // re-draws the time-series charts of the current view when the range changes
     threshold: [260, 270, 280, 285, 290, 295, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
+    recapWeek: /^\d{4}-\d{2}-\d{2}$/.test(params.get("w") || "") ? params.get("w") : null,
     data: null,
     insights: null,
     charts: [],
@@ -201,6 +202,7 @@
     state.source === "demo" ? u.searchParams.set("demo", "") : u.searchParams.delete("demo");
     u.searchParams.set("view", state.view);
     state.active ? u.searchParams.set("c", state.active) : u.searchParams.delete("c");
+    state.view === "recap" && state.recapWeek ? u.searchParams.set("w", state.recapWeek) : u.searchParams.delete("w");
     history.replaceState(null, "", u);
   }
   document.querySelectorAll("[data-source]").forEach((b) => b.addEventListener("click", () => {
@@ -330,6 +332,7 @@
       view.innerHTML = `<div class="notice">${esc(d.error || "No character in the database yet.")}
         Run <code>python -m tracker update</code> then reload, or <button class="btn primary" data-go-demo>open the demo</button></div>`;
     } else if (state.view === "compare") renderCompare(view);
+    else if (state.view === "recap") renderRecap(view);
     else renderCharacter(view, d.characters.find((c) => c.name === state.active));
     view.querySelectorAll("[data-go-demo]").forEach((b) =>
       b.addEventListener("click", () => document.querySelector('[data-source="demo"]').click()));
@@ -1244,6 +1247,135 @@
     });
     a.click();
     URL.revokeObjectURL(a.href);
+  }
+
+  // ------------------------------------------------------------------ weekly recap (GMS weeks, Thursday to Wednesday)
+  /** One character's week: EXP from the last snapshot before Thursday to the last one up to Wednesday. */
+  function weekOf(c, ws) {
+    const we = addDays(ws, 6), h = c.history;
+    const before = [...h].reverse().find((r) => r.d < ws), inside = h.filter((r) => r.d >= ws && r.d <= we);
+    if (!inside.length) return null;
+    const start = before || inside[0], end = inside.at(-1);
+    const gains = dailyGains(c), days = Array.from({ length: 7 }, (_, k) => addDays(ws, k));
+    const perDay = days.map((d) => (d > end.d || d <= start.d ? null : gains.get(d)?.exp ?? 0));
+    const bestI = perDay.reduce((b, v, i) => ((v || 0) > (perDay[b] || 0) ? i : b), 0);
+    const culvert = (c.weekly || []).find((w) => w.week_start === ws)?.culvert ?? null;
+    const earlier = (c.weekly || []).filter((w) => w.week_start < ws && w.culvert !== null).map((w) => w.culvert);
+    const culvertBest = earlier.length >= 3 ? Math.max(...earlier) : -1;     // a "record" needs some history
+    return {
+      exp: end.total - start.total, partial: !before, from: start, to: end, perDay, days,
+      active: perDay.filter((v) => v > 0).length, tracked: perDay.filter((v) => v !== null).length,
+      best: perDay[bestI] ? { d: days[bestI], exp: perDay[bestI] } : null,
+      rank: end.r_job, rankFrom: start.r_job, ups: c.level_ups.filter((u) => u.date >= ws && u.date <= we),
+      culvert, culvertPb: culvert !== null && culvertBest >= 0 && culvert > culvertBest,
+    };
+  }
+  const chgBadge = (now, before) => {
+    if (now === null || before === null || before === undefined || !before) return "";
+    const d = (now - before) / Math.abs(before) * 100, cls = d > 0.5 ? "up" : d < -0.5 ? "down" : "flat";
+    return `<span class="chg ${cls}">${cls === "flat" ? "= " : cls === "up" ? "▲ " : "▼ "}${nf1.format(Math.abs(d))}%</span>`;
+  };
+
+  function renderRecap(view) {
+    const chars = state.data.characters;
+    const last = chars.map((c) => c.history.at(-1)?.d).filter(Boolean).sort().at(-1);
+    const first = chars.map((c) => c.history[0]?.d).filter(Boolean).sort()[0];
+    if (!last) { view.innerHTML = `<div class="notice">No snapshot yet.</div>`; return; }
+    const current = gmsWeek(new Date(last + "T12:00:00Z")), oldest = gmsWeek(new Date(first + "T12:00:00Z"));
+    const weeks = [];
+    for (let w = current; w >= oldest; w = addDays(w, -7)) weeks.push(w);
+    // Default: the last finished week (the recap "comes out" every Thursday); the current one if none is finished
+    const ws = weeks.includes(state.recapWeek) ? state.recapWeek : (weeks[1] || weeks[0]);
+    // The week is final once Thursday has come (a late Wednesday run still counts for Wednesday)
+    const we = addDays(ws, 6), inProgress = ws >= gmsWeek();
+    // Week-on-week comparisons only against a fully tracked previous week
+    const full = (w) => (w && !w.partial && w.tracked === 7 ? w : null);
+    const rows = chars.map((c) => ({ c, w: weekOf(c, ws), p: full(weekOf(c, addDays(ws, -7))) })).filter((r) => r.w);
+    const sum = (k, arr = rows) => arr.reduce((a, r) => a + (r.w?.[k] || 0), 0);
+    const prevRows = rows.filter((r) => r.p);
+    const totalExp = sum("exp"), prevExp = prevRows.length === rows.length && rows.length ? prevRows.reduce((a, r) => a + r.p.exp, 0) : null;
+    const lvlGain = rows.reduce((a, r) => a + (r.w.to.lvl - r.w.from.lvl), 0);
+    const culverts = rows.filter((r) => r.w.culvert !== null);
+    const mvp = [...rows].sort((a, b) => b.w.exp - a.w.exp)[0];
+    const bestDay = rows.flatMap((r) => r.w.best ? [{ c: r.c, ...r.w.best }] : []).sort((a, b) => b.exp - a.exp)[0];
+    const climb = rows.filter((r) => r.w.rank && r.w.rankFrom).map((r) => ({ c: r.c, d: r.w.rankFrom - r.w.rank })).sort((a, b) => b.d - a.d)[0];
+    const dayName = (d) => DOW[new Date(d + "T00:00:00Z").getUTCDay()];
+
+    const hl = [];
+    rows.forEach(({ c, w }) => w.ups.forEach((u) => hl.push(["⬆", `<b>${esc(c.name)}</b> reached <b>Lv ${u.level}</b> on ${dayName(u.date)} ${dshort(u.date)}`])));
+    if (mvp && mvp.w.exp > 0 && rows.length > 1) hl.push(["★", `<b>${esc(mvp.c.name)}</b> earned the most EXP: ${big(mvp.w.exp)} (${pct(totalExp ? mvp.w.exp / totalExp * 100 : 0, 0)} of the account)`]);
+    if (bestDay) hl.push(["◆", `Best day: <b>${esc(bestDay.c.name)}</b>, ${big(bestDay.exp)} EXP on ${dayName(bestDay.d)} ${dshort(bestDay.d)}`]);
+    if (climb && climb.d > 0) hl.push(["▲", `<b>${esc(climb.c.name)}</b> climbed ${plural(climb.d, "place")} in the ${esc(climb.c.job)} ranking (#${int(climb.c && rows.find((r) => r.c === climb.c).w.rank)})`]);
+    rows.filter((r) => r.w.culvertPb).forEach(({ c, w }) => hl.push(["⚑", `<b>${esc(c.name)}</b> set a Culvert record: ${int(w.culvert)}`]));
+    rows.filter((r) => r.w.tracked === 7 && r.w.active === 7).forEach(({ c }) => hl.push(["●", `<b>${esc(c.name)}</b> played every day of the week`]));
+    const ins = state.insights?.regions?.[(chars[0]?.region || "eu")];
+    if (ins && ins.date === addDays(ws, 7) && ins.prev_date === ws) {
+      const s290 = (k) => ins.jobs.reduce((a, j) => a + ((k ? j.prev?.ge_290 : j.ge_290) || 0), 0), d = s290(false) - s290(true);
+      hl.push(["◎", `GMS ${esc((chars[0].region || "").toUpperCase())}: ${d >= 0 ? "+" : "−"}${int(Math.abs(d))} characters at Lv 290+ this week (net)`]);
+    }
+    if (!hl.length) hl.push(["·", "A quiet week: nothing stood out."]);
+
+    const idx = weeks.indexOf(ws);
+    view.innerHTML = `
+      <div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">
+        <div><span class="eyebrow">Weekly recap</span><span class="range-note">GMS week, Thursday to Wednesday · a new recap every Thursday</span></div>
+        <div class="toolbar-right">
+          <div class="seg week-nav" role="group" aria-label="Week">
+            <button data-wk="${weeks[idx + 1] || ""}" ${weeks[idx + 1] ? "" : "disabled"} aria-label="Previous week">‹</button>
+            <span class="wk-label">${dshort(ws)} – ${dshort(we)}</span>
+            <button data-wk="${weeks[idx - 1] || ""}" ${idx > 0 ? "" : "disabled"} aria-label="Next week">›</button>
+          </div>
+          ${toolbarPin("week")}</div>
+      </div>
+      <section class="card section reveal recap-hero">
+        <div class="card-head"><div><div class="eyebrow">Week of ${date(ws)}</div>
+          <h2>${inProgress ? "This week so far" : "Your week in MapleStory"}</h2>
+          <p class="hint">${inProgress ? `In progress: final on Thursday ${dshort(addDays(ws, 7))}. Snapshots up to ${dshort(last)}.` : `${dshort(ws)} – ${dshort(we)}, from snapshot to snapshot.`}
+            ${rows.length && !rows.some((r) => r.p) && weeks.includes(addDays(ws, -7)) ? " No comparison: the previous week was not fully tracked." : ""}
+            ${rows.some((r) => r.w.partial) ? " Tracking started during this week for some characters." : ""}</p></div>
+          <span class="status-chip ${inProgress ? "live" : ""}">${inProgress ? "In progress" : "Final"}</span></div>
+        <div class="tiles">
+          ${tile("EXP gained", big(totalExp), prevExp !== null ? `${chgBadge(totalExp, prevExp)} vs previous week` : "all characters")}
+          ${tile("Levels gained", int(lvlGain), rows.flatMap((r) => r.w.ups).length ? plural(rows.flatMap((r) => r.w.ups).length, "level-up") : "no level-up", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+          ${tile("Culvert", culverts.length ? int(culverts.reduce((a, r) => a + r.w.culvert, 0)) : "—",
+            `${culverts.length} of ${rows.length} entered`, "linear-gradient(90deg,#fbbf24,#f87171)")}
+          ${tile("Active days", `${int(sum("active"))}<small> / ${int(sum("tracked"))}</small>`, "character-days with EXP", "linear-gradient(90deg,#4ade80,#22d3ee)")}
+        </div>
+      </section>
+      <div class="grid g-21 section">
+        <section class="card reveal" style="--i:1"><h2>EXP per day</h2><p class="hint">Stacked by character · Thursday to Wednesday</p>
+          <div class="chart" style="height:280px"><canvas id="recap-days"></canvas></div></section>
+        <section class="card reveal" style="--i:2"><h2>Highlights</h2>
+          <ul class="highlights">${hl.map(([i, t]) => `<li><span class="hl-i">${i}</span><span>${t}</span></li>`).join("")}</ul></section>
+      </div>
+      <div class="grid recap-chars section">${rows.map(({ c, w, p }, i) => `
+        <section class="card reveal recap-char" style="--c:${colorOf(c._i)};--i:${i + 3}">
+          <div class="rc-head">${sprite(c)}<div><b>${esc(c.name)}</b><small>${esc(c.job || "")} · ${esc(c.world_name || "")}</small></div></div>
+          <div class="rc-exp"><span class="num">${big(w.exp)}</span> EXP ${p ? chgBadge(w.exp, p.exp) : ""}</div>
+          <div class="rc-lvl">Lv ${w.from.lvl} <small>${w.from.pct === null ? "" : nf1.format(w.from.pct) + "%"}</small> → <b>Lv ${w.to.lvl}</b> <small>${w.to.pct === null ? "" : nf1.format(w.to.pct) + "%"}</small></div>
+          <div class="rc-days" aria-label="Active days">${w.perDay.map((v, k) => `<i class="${v === null ? "none" : v > 0 ? "on" : ""}" title="${dayName(w.days[k])} ${dshort(w.days[k])}: ${v === null ? "not tracked" : big(v) + " EXP"}"></i>`).join("")}
+            <small>${w.active}/${w.tracked} days</small></div>
+          <dl class="rc-stats">
+            <div><dt>Class rank</dt><dd>${w.rank ? "#" + int(w.rank) : "—"} ${w.rank && w.rankFrom && w.rank !== w.rankFrom ? `<span class="chg ${w.rank < w.rankFrom ? "up" : "down"}">${w.rank < w.rankFrom ? "▲" : "▼"} ${int(Math.abs(w.rankFrom - w.rank))}</span>` : ""}</dd></div>
+            <div><dt>Culvert</dt><dd>${w.culvert === null ? `<span class="muted">not entered</span>` : int(w.culvert) + " " + (p && p.culvert !== null ? chgBadge(w.culvert, p.culvert) : "")}</dd></div>
+            <div><dt>Best day</dt><dd>${w.best ? `${big(w.best.exp)} <small class="muted">${dayName(w.best.d)}</small>` : "—"}</dd></div>
+          </dl>
+        </section>`).join("")}</div>`;
+    view.querySelectorAll("[data-wk]").forEach((b) => b.addEventListener("click", () => {
+      if (!b.dataset.wk) return;
+      state.recapWeek = b.dataset.wk; setUrl(); render();
+    }));
+    const labels = Array.from({ length: 7 }, (_, k) => addDays(ws, k));
+    mount("recap-days", { type: "bar", data: { labels: labels.map((d) => `${dayName(d)} ${Number(d.slice(8))}`), datasets: rows.map(({ c, w }) => ({
+      label: c.name, data: w.perDay, ...barStyle(colorOf(c._i)), borderRadius: 4, borderSkipped: false, stack: "exp", maxBarThickness: 44 })) },
+      options: (() => {
+        const o = baseOptions({ time: false, yFmt: big });
+        o.scales.x.stacked = o.scales.y.stacked = true;
+        o.plugins.legend = { display: rows.length > 1, position: "bottom", labels: { color: css("--text-secondary"), usePointStyle: true, boxWidth: 8 } };
+        o.plugins.tooltip.callbacks.title = (it) => date(labels[it[0].dataIndex]);
+        o.plugins.tooltip.callbacks.footer = (it) => `Total: ${big(it.reduce((a, x) => a + (x.parsed.y || 0), 0))}`;
+        return o;
+      })() }, { empty: "No snapshot in this week." });
   }
 
   // ------------------------------------------------------------------ compare view

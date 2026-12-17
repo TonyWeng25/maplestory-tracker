@@ -622,3 +622,36 @@ tbody tr:hover { background: var(--surface-2); }
 .rv small { font-weight: 600; opacity: .8; }
 .rv.good { color: var(--good, #22c55e); }
 .rv.bad { color: var(--bad, #ef4444); }
+
+/* Weekly recap */
+.week-nav { align-items: center; }
+.week-nav button { padding: 6px 12px; font-size: 16px; line-height: 1; }
+.week-nav button:disabled { opacity: .35; cursor: default; }
+.wk-label { padding: 0 8px; font-weight: 800; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.status-chip { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-secondary); }
+.status-chip.live { color: #fff; background: var(--maple); border-color: transparent; }
+.recap-hero .tiles { margin-top: 14px; }
+.recap-hero .tile .v small { font-size: 15px; color: var(--text-muted); }
+.tile .d .chg { margin-right: 2px; }
+.highlights { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.highlights li { display: grid; grid-template-columns: 28px 1fr; gap: 8px; align-items: start; font-size: 14px; line-height: 1.45; }
+.hl-i { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; color: var(--maple-2); }
+.recap-chars { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.recap-char { border-top: 3px solid var(--c); }
+.rc-head { display: flex; align-items: center; gap: 10px; }
+.rc-head .sprite, .rc-head .sprite-ph { width: 44px; height: 44px; object-fit: contain; }
+.rc-head b { display: block; font-size: 16px; }
+.rc-head small { color: var(--text-muted); font-size: 12px; }
+.rc-exp { margin-top: 12px; font-weight: 700; color: var(--text-secondary); }
+.rc-exp .num { font: 800 26px/1.1 "Bricolage Grotesque", Manrope, system-ui, sans-serif; color: var(--text-primary); }
+.rc-lvl { margin-top: 4px; font-size: 13.5px; color: var(--text-secondary); }
+.rc-lvl small { color: var(--text-muted); }
+.rc-days { display: flex; align-items: center; gap: 5px; margin-top: 12px; }
+.rc-days i { width: 18px; height: 18px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); }
+.rc-days i.on { background: var(--c); border-color: transparent; }
+.rc-days i.none { background: transparent; border-style: dashed; }
+.rc-days small { margin-left: 6px; color: var(--text-muted); font-size: 12px; font-weight: 700; }
+.rc-stats { display: grid; gap: 6px; margin: 14px 0 0; }
+.rc-stats div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.rc-stats dt { color: var(--text-muted); }
+.rc-stats dd { margin: 0; font-weight: 700; text-align: right; }
