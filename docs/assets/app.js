@@ -32,6 +32,7 @@
   const nf2 = new Intl.NumberFormat(L, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const dfLong = new Intl.DateTimeFormat(L, { day: "numeric", month: "long", year: "numeric" });
   const dfShort = new Intl.DateTimeFormat(L, { day: "numeric", month: "short" });
+  const dfMonth = new Intl.DateTimeFormat(L, { month: "short", timeZone: "UTC" });
 
   /** 4.81e12 -> "4.81 T" — MapleStory players read EXP in B / T / Q. */
   function big(n) {
@@ -598,6 +599,8 @@
         </section>
       </div>
 
+      ${activityCard(c)}
+
       ${benchmarkCard(c)}
 
       <section class="card section reveal" style="--i:6">
@@ -652,6 +655,7 @@
     mountCharacterCharts(c, color);
     mountBenchmark(c, color);
     mountForecast(c, color);
+    mountActivity(c, color);
     mountGoals(c);
     bindCulvertForm(c);
     watchRoster(view);
@@ -701,6 +705,103 @@
         return o;
       })() }, { timed: true, empty: (c.weekly || []).some((x) => x.culvert !== null)
         ? "No Culvert score in this date range." : "No Culvert score yet — enter it weekly." });
+  }
+
+  // ------------------------------------------------------------------ activity calendar (GitHub-style)
+  const WEEKS_MAX = 53, WEEKS_MIN = 26;      // up to a year, at least half of one; latest week on the right
+  const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  /** EXP per calendar day. A gap of several days between snapshots is shared out evenly (flagged `est`). */
+  function dailyGains(c) {
+    const out = new Map(), h = c.history;
+    for (let i = 1; i < h.length; i++) {
+      const gap = spanDays(h[i - 1].d, h[i].d) - 1, g = h[i].gained;
+      if (gap < 1 || g === null || g === undefined) continue;
+      for (let k = 0; k < gap; k++) out.set(addDays(h[i].d, -k), { exp: g / gap, est: gap > 1 });
+    }
+    return out;
+  }
+  /** Longest run of consecutive active days (with its last day), and the run still going on the last tracked day. */
+  function streaks(days, gains) {
+    let best = 0, bestEnd = null, run = 0;
+    days.forEach((d) => {
+      run = (gains.get(d)?.exp || 0) > 0 ? run + 1 : 0;
+      if (run > best) { best = run; bestEnd = d; }
+    });
+    return { best, bestEnd, current: run };
+  }
+
+  function activityCard(c) {
+    if (c.history.length < 2) return "";
+    return `<section class="card section reveal activity" style="--i:5">
+      <div class="card-head"><div><div class="eyebrow">Activity</div><h2>EXP calendar</h2>
+        <p class="hint">EXP gained between two daily snapshots · one column per GMS week (Thursday to Wednesday) · colours scale on your own days</p></div></div>
+      <div class="tiles act-tiles" data-act-tiles></div>
+      <div class="act-wrap"><div class="act" data-act></div></div>
+      <div class="act-foot"><span class="act-legend">Less <i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> More</span>
+        <span class="act-legend"><i class="l3 lvup"></i> level-up · <i class="none"></i> not tracked</span></div>
+      <div class="act-tip" role="tooltip" hidden></div>
+    </section>`;
+  }
+
+  function mountActivity(c, color) {
+    const card = document.querySelector(".activity");
+    if (!card) return;
+    const gains = dailyGains(c), first = addDays(c.history[0].d, 1), last = c.history.at(-1).d;
+    const tracked = [];
+    for (let d = first; d <= last; d = addDays(d, 1)) tracked.push(d);
+    const pos = tracked.map((d) => gains.get(d)?.exp || 0).filter((v) => v > 0).sort((a, b) => a - b);
+    const q = (p) => pos[Math.min(pos.length - 1, Math.floor(p * pos.length))];
+    const cuts = pos.length ? [q(.25), q(.5), q(.75)] : [];
+    const level = (v) => (v <= 0 ? 0 : 1 + cuts.filter((x) => v > x).length);
+    const ups = new Map(c.level_ups.map((u) => [u.date, u.level]));
+
+    // Columns: GMS weeks (Thursday start), the latest one on the right
+    const lastWeek = gmsWeek(new Date(last + "T12:00:00Z"));
+    const grid = card.querySelector("[data-act]"), wrap = card.querySelector(".act-wrap"), cs = getComputedStyle(grid);
+    // As many weeks as fit (phones: no sideways scrolling), up to a year, at least half of one on wide screens
+    const fit = Math.max(8, Math.floor((wrap.clientWidth - 36) / (parseFloat(cs.getPropertyValue("--cell")) + parseFloat(cs.columnGap))));
+    const WEEKS_SHOWN = Math.min(fit, Math.max(WEEKS_MIN, Math.min(WEEKS_MAX, Math.ceil(spanDays(gmsWeek(new Date(first + "T12:00:00Z")), lastWeek) / 7) + 4)));
+    const firstWeek = addDays(lastWeek, -7 * (WEEKS_SHOWN - 1));
+    let cols = "", months = "", prevMonth = "";
+    for (let w = 0; w < WEEKS_SHOWN; w++) {
+      const ws = addDays(firstWeek, 7 * w), m = ws.slice(0, 7);
+      months += `<span style="grid-column:${w + 2}">${m !== prevMonth && w < WEEKS_SHOWN - 1 ? dfMonth.format(new Date(ws + "T00:00:00Z")) : ""}</span>`;
+      prevMonth = m;
+      for (let k = 0; k < 7; k++) {
+        const d = addDays(ws, k), g = gains.get(d), on = d >= first && d <= last;
+        const lv = on ? level(g?.exp || 0) : -1, up = ups.get(d);
+        cols += `<i class="${lv < 0 ? "none" : "l" + lv}${up ? " lvup" : ""}" style="grid-column:${w + 2};grid-row:${k + 2}" data-d="${d}"${on ? ` tabindex="-1"` : ""}></i>`;
+      }
+    }
+    const rows = [0, 2, 4, 6].map((k) => `<b style="grid-row:${k + 2}">${DOW[(4 + k) % 7]}</b>`).join("");
+    card.style.setProperty("--c", color);
+    grid.style.gridTemplateColumns = `auto repeat(${WEEKS_SHOWN}, var(--cell))`;
+    grid.innerHTML = `<div class="act-months" style="grid-column:1 / -1;grid-template-columns:inherit">${months}</div>${rows}${cols}`;
+    wrap.scrollLeft = wrap.scrollWidth;          // in case it still overflows: show the latest weeks
+
+    const active = tracked.filter((d) => (gains.get(d)?.exp || 0) > 0).length, st = streaks(tracked, gains);
+    const best = tracked.reduce((b, d) => ((gains.get(d)?.exp || 0) > (gains.get(b)?.exp || 0) ? d : b), tracked[0]);
+    card.querySelector("[data-act-tiles]").innerHTML = [
+      tile("Active days", `${int(active)}<small> / ${int(tracked.length)}</small>`, pct(tracked.length ? active / tracked.length * 100 : 0, 0) + " of tracked days"),
+      tile("Current streak", plural(st.current, "day"), st.current ? "active every day until " + dshort(last) : "no EXP on the last day", "linear-gradient(90deg,#4ade80,#22d3ee)"),
+      tile("Longest streak", plural(st.best, "day"), st.best ? rangeText(addDays(st.bestEnd, 1 - st.best), st.bestEnd) : "no active day yet", "linear-gradient(90deg,#4ade80,#22d3ee)"),
+      tile("Best day", best && gains.get(best)?.exp ? big(gains.get(best).exp) : "—", best ? `${DOW[new Date(best + "T00:00:00Z").getUTCDay()]} ${dshort(best)}` : "", "linear-gradient(90deg,#8b6cff,#22d3ee)"),
+    ].join("");
+
+    const tip = card.querySelector(".act-tip");
+    const show = (cell) => {
+      const d = cell.dataset.d, g = gains.get(d), on = d >= first && d <= last;
+      const up = ups.get(d);
+      tip.innerHTML = `<b>${DOW[new Date(d + "T00:00:00Z").getUTCDay()]} ${date(d)}</b><br>${!on ? "Not tracked"
+        : g?.exp ? `${big(g.exp)} EXP${g.est ? " <span class=\"muted\">(average over a missed day)</span>" : ""}` : "No EXP"}${up ? `<br>Reached Lv ${up}` : ""}`;
+      tip.hidden = false;
+      const r = cell.getBoundingClientRect(), cr = card.getBoundingClientRect();
+      tip.style.left = Math.max(8, Math.min(cr.width - tip.offsetWidth - 8, r.left - cr.left + r.width / 2 - tip.offsetWidth / 2)) + "px";
+      tip.style.top = (r.top - cr.top - tip.offsetHeight - 8) + "px";
+    };
+    grid.addEventListener("mouseover", (e) => { const cell = e.target.closest("i[data-d]"); if (cell) show(cell); });
+    grid.addEventListener("mouseleave", () => (tip.hidden = true));
+    grid.addEventListener("click", (e) => { const cell = e.target.closest("i[data-d]"); if (cell) show(cell); });   // touch
   }
 
   // ------------------------------------------------------------------ level forecast (projection with a range)

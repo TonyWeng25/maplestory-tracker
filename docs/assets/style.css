@@ -578,3 +578,29 @@ tbody tr:hover { background: var(--surface-2); }
 .fc-seg button.on { background: var(--maple); color: #fff; }
 .eta-range { color: var(--text-muted); font-weight: 600; white-space: nowrap; }
 .goal-range { white-space: nowrap; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+/* Activity calendar (GitHub-style) */
+.activity { position: relative; }
+.act-tiles { margin: 14px 0 16px; }
+.act-tiles .v small { font-size: 15px; color: var(--text-muted); font-weight: 700; }
+.act-wrap { overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.act { --cell: 15px; display: grid; gap: 4px; grid-template-rows: auto repeat(7, var(--cell)); width: max-content; margin-inline: auto; }
+@media (max-width: 560px) { .act { --cell: 13px; gap: 3px; } }
+.act-months { display: grid; gap: 4px; grid-row: 1; font-size: 11px; color: var(--text-muted); font-weight: 700; height: 16px; }
+.act-months span { white-space: nowrap; overflow: visible; }
+.act b { grid-column: 1; font-size: 10.5px; color: var(--text-muted); font-weight: 700; line-height: var(--cell); padding-right: 6px; }
+.act i, .act-legend i { width: var(--cell, 12px); height: var(--cell, 12px); border-radius: 4px; display: block; background: var(--surface-2); position: relative; }
+.act i.l1, .act-legend i.l1 { background: color-mix(in srgb, var(--c, var(--series-1)) 28%, transparent); }
+.act i.l2, .act-legend i.l2 { background: color-mix(in srgb, var(--c, var(--series-1)) 50%, transparent); }
+.act i.l3, .act-legend i.l3 { background: color-mix(in srgb, var(--c, var(--series-1)) 75%, transparent); }
+.act i.l4, .act-legend i.l4 { background: var(--c, var(--series-1)); }
+.act i.none, .act-legend i.none { background: transparent; outline: 1px dashed var(--border); outline-offset: -1px; }
+.act i.lvup::after, .act-legend i.lvup::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), inset 0 0 0 1px rgba(0, 0, 0, .25); }
+.act i[data-d]:not(.none) { cursor: pointer; }
+.act i[data-d]:not(.none):hover { outline: 2px solid var(--text-primary); outline-offset: 1px; }
+.act-foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--text-muted); }
+.act-legend { display: inline-flex; align-items: center; gap: 4px; }
+.act-legend i { --cell: 12px; display: inline-block; }
+.act-tip { position: absolute; z-index: 5; pointer-events: none; padding: 8px 11px; border-radius: 10px; font-size: 12.5px; line-height: 1.45;
+  background: var(--surface-solid); border: 1px solid var(--border-strong); box-shadow: 0 10px 30px -12px rgba(0,0,0,.4); white-space: nowrap; }
