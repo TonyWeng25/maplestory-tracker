@@ -603,6 +603,8 @@
 
       ${benchmarkCard(c)}
 
+      ${rivalsCard(c)}
+
       <section class="card section reveal" style="--i:6">
         <h2>Rankings</h2>
         <p class="hint">Higher is better (separate scales: each leaderboard has its own population) · with the 2 characters ranked just above and below you</p>
@@ -656,6 +658,7 @@
     mountBenchmark(c, color);
     mountForecast(c, color);
     mountActivity(c, color);
+    mountRivals(c);
     mountGoals(c);
     bindCulvertForm(c);
     watchRoster(view);
@@ -705,6 +708,58 @@
         return o;
       })() }, { timed: true, empty: (c.weekly || []).some((x) => x.culvert !== null)
         ? "No Culvert score in this date range." : "No Culvert score yet — enter it weekly." });
+  }
+
+  // ------------------------------------------------------------------ rivals (class leaderboard)
+  const RIVAL_COLORS = ["#8b6cff", "#22d3ee", "#f59e0b", "#f472b6", "#4ade80"];
+  const signedBig = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + big(Math.abs(v));
+  function rivalVerdict(r, side) {
+    if (r.closing === null || r.closing === undefined) return `<span class="rv muted">new in the window</span>`;
+    const soon = r.days !== null && r.days < 1 ? "any day now" : r.date ? `≈ ${dwhen(r.date)} <small>(${plural(Math.round(r.days), "day")})</small>` : "in over 10 years";
+    if (r.closing > 0) return side === "above"
+      ? `<span class="rv good" title="You gain ${big(r.closing)} EXP/day on them">you pass them ${soon}</span>`
+      : `<span class="rv bad" title="They gain ${big(r.closing)} EXP/day on you">they pass you ${soon}</span>`;
+    if (Math.abs(r.closing) < 1e9) return `<span class="rv muted">same pace</span>`;
+    return side === "above"
+      ? `<span class="rv bad" title="They gain ${big(-r.closing)} EXP/day on you">pulling away · ${big(-r.closing)}/day</span>`
+      : `<span class="rv good" title="You gain ${big(-r.closing)} EXP/day on them">falling behind · ${big(-r.closing)}/day</span>`;
+  }
+  function rivalsCard(c) {
+    const R = c.rivals;
+    if (!R || !(R.above.length || R.below.length)) return "";
+    let k = 0;
+    const rows = (list, side) => list.map((r) => `<li style="--c:${RIVAL_COLORS[k++ % RIVAL_COLORS.length]}">
+        <span class="rv-rank num">#${int(r.rank)}</span>
+        <span class="rv-who"><b>${esc(r.name)}</b><small>Lv ${r.level}${r.pct === null ? "" : ` · ${nf1.format(r.pct)}%`} · ${r.per_day === null ? "—" : big(r.per_day)}/day</small></span>
+        <span class="rv-gap num">${signedBig(r.gap)}</span>
+        ${rivalVerdict(r, side)}</li>`).join("");
+    return `<section class="card section reveal rivals" style="--i:6">
+      <div class="card-head"><div><div class="eyebrow">Rivals</div><h2>Next targets in the ${esc(c.job)} ranking</h2>
+        <p class="hint">Class ranking GMS ${esc((c.region || "").toUpperCase())}${R.your_rank ? ` · you are #${int(R.your_rank)}` : ""} ·
+          paces over ${R.days} day${R.days > 1 ? "s" : ""} (${dshort(R.start)} – ${dshort(R.date)}) · you: ${R.your_pace === null ? "—" : big(R.your_pace) + " EXP/day"}</p></div></div>
+      <div class="grid g-2 rivals-grid">
+        <div>
+          ${R.above.length ? `<div class="rv-head"><span>To catch</span><span>EXP ahead</span></div><ol class="rv-list">${rows([...R.above], "above")}</ol>` : ""}
+          ${R.below.length ? `<div class="rv-head"><span>Catching up on you</span><span>EXP behind</span></div><ol class="rv-list">${rows(R.below, "below")}</ol>` : ""}
+        </div>
+        <div><div class="rv-head"><span>EXP gap over the last 2 weeks</span><span title="Above the line: ahead of you">0 = you</span></div>
+          <div class="chart" style="height:260px"><canvas id="ch-rivals"></canvas></div></div>
+      </div>
+    </section>`;
+  }
+  function mountRivals(c) {
+    const R = c.rivals;
+    if (!R || !document.getElementById("ch-rivals")) return;
+    const all = [...R.above, ...R.below];
+    const ds = all.map((r, i) => line(r.name, RIVAL_COLORS[i % RIVAL_COLORS.length], r.trail.map((t) => ({ x: t.d, y: t.gap })),
+      { borderWidth: 2, pointRadius: r.trail.length < 20 ? 2.5 : 0 }));
+    const xs = all.flatMap((r) => r.trail.map((t) => t.d)).sort();
+    if (xs.length) ds.push(line("You", css("--text-muted"), [{ x: xs[0], y: 0 }, { x: xs.at(-1), y: 0 }], { borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0 }));
+    const o = baseOptions({ yFmt: signedBig, tip: (ctx) => ctx.dataset.label === "You" ? null
+      : ` ${ctx.dataset.label}: ${signedBig(ctx.parsed.y)} ${ctx.parsed.y >= 0 ? "ahead" : "behind"}` });
+    o.scales.y.ticks.callback = (v) => signedBig(v);
+    o.plugins.tooltip.filter = (it) => it.dataset.label !== "You";
+    mount("ch-rivals", { type: "line", data: { datasets: ds }, options: o });
   }
 
   // ------------------------------------------------------------------ activity calendar (GitHub-style)

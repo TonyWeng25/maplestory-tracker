@@ -726,3 +726,26 @@ def test_pace_range_frames_the_projection():
     # Two snapshots only: one window, slow == fast
     s2, f2 = export.pace_range(hist.iloc[:2])
     assert s2 == f2 == 10
+
+
+def test_rivals_above_and_below_with_catch_up_dates():
+    import pandas as pd
+    from tracker import export
+    days = ["2026-12-01", "2026-12-08"]
+    hist = pd.DataFrame({"snapshot_date": days, "total_exp": [1_000, 1_700]})        # 100 EXP/day
+    rows = []
+    for name, t0, t1 in (("Slow", 1_800, 1_850), ("Fast", 2_000, 2_700), ("Far", 9_000, 9_000),
+                         ("Chaser", 1_500, 1_640), ("Idle", 1_200, 1_200), ("me", 1_000, 1_700)):
+        for d, t in zip(days, (t0, t1)):
+            rows.append({"snapshot_date": d, "region": "eu", "job": "Hero", "name": name, "rank_job": 0,
+                         "level": 280, "exp": 0, "total_exp": t, "world_id": 46})
+    peers = pd.DataFrame(rows)
+    r = export.rivals({"name": "Me", "job": "Hero", "region": "eu"}, hist, peers)
+    assert [x["name"] for x in r["above"]] == ["Slow", "Fast", "Far"]                 # closest first
+    assert [x["name"] for x in r["below"]] == ["Chaser", "Idle"]
+    slow = r["above"][0]
+    assert slow["gap"] == 150 and slow["closing"] == 100 - 50 / 7 and slow["date"]      # you catch it
+    assert r["above"][1]["closing"] == 0 and r["above"][1]["date"] is None             # same pace
+    chaser = r["below"][0]
+    assert chaser["gap"] == -60 and chaser["closing"] == 20 - 100 < 0                  # falls behind
+    assert [t["gap"] for t in slow["trail"]] == [800, 150]

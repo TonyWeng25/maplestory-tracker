@@ -159,6 +159,51 @@ def benchmark(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, max_days: int
     }
 
 
+def rivals(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, n_above: int = 3, n_below: int = 2,
+           max_days: int = 7, trail_days: int = 14) -> dict | None:
+    """Closest characters above (to catch) and below (catching up) in the class leaderboard.
+
+    From the daily class-peer captures: EXP gap at the latest capture, each one's EXP/day over the last
+    <= 7 days, and when the gap closes at those paces. `trail` = the gap on each capture of the last
+    14 days (positive = ahead of you), to see it shrink or grow."""
+    p = peers[(peers.job == char["job"]) & (peers.region == char["region"])]
+    if p.empty:
+        return None
+    dates = sorted(p.snapshot_date.unique())
+    end = dates[-1]
+    start = next(d for d in dates if (date.fromisoformat(end) - date.fromisoformat(d)).days <= max_days)
+    span = (date.fromisoformat(end) - date.fromisoformat(start)).days
+    mine_by_day = hist.set_index("snapshot_date").total_exp.astype("int64").to_dict()
+    if end not in mine_by_day:
+        return None
+    me = mine_by_day[end]
+    my_pace = (me - mine_by_day[start]) / span if span and start in mine_by_day else None
+    is_me = p.name.str.lower() == char["name"].lower()
+    latest = p[(p.snapshot_date == end) & ~is_me]
+    by_name = {k: g.set_index("snapshot_date").total_exp.astype("int64").to_dict() for k, g in p[~is_me].groupby("name")}
+    trail_from = (date.fromisoformat(end) - timedelta(days=trail_days)).isoformat()
+
+    def row(r, side):
+        totals = by_name.get(r["name"], {})
+        pace = (totals[end] - totals[start]) / span if span and start in totals else None
+        gap = int(r["total_exp"]) - me                             # > 0: ahead of you
+        closing = None if pace is None or my_pace is None else (my_pace - pace if side == "above" else pace - my_pace)
+        days = abs(gap) / closing if closing and closing > 0 else None
+        when = (date.fromisoformat(end) + timedelta(days=round(days))).isoformat() if days is not None and days < 3650 else None
+        return {"name": r["name"], "rank": _clean(r["rank_job"]), "level": int(r["level"]),
+                "pct": levels.exp_pct(int(r["level"]), int(r["exp"])), "gap": gap, "per_day": pace,
+                "closing": closing, "days": None if days is None else round(days, 1), "date": when,
+                "trail": [{"d": d, "gap": int(totals[d]) - int(mine_by_day[d])}
+                          for d in sorted(totals) if d >= trail_from and d in mine_by_day]}
+
+    above = latest[latest.total_exp > me].sort_values("total_exp").head(n_above)
+    below = latest[latest.total_exp <= me].sort_values("total_exp", ascending=False).head(n_below)
+    return {"date": end, "start": start, "days": span, "your_pace": my_pace,
+            "your_rank": _clean(p[(p.snapshot_date == end) & is_me].rank_job.max()) if is_me.any() else None,
+            "above": [row(r, "above") for _, r in above.iterrows()],
+            "below": [row(r, "below") for _, r in below.iterrows()]}
+
+
 COPYRIGHT = "© 2026 Tony WENG — Maple Tracker. All rights reserved. Game data © NEXON."
 
 
@@ -222,6 +267,9 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
             "neighbours": _neighbours(f["neighbours"], ch["name"], last),
             "benchmark": json.loads(json.dumps(
                 benchmark({"name": ch["name"], "job": ch["job"], "region": ch["region"]}, hist, f["peers"]),
+                default=_clean)),
+            "rivals": json.loads(json.dumps(
+                rivals({"name": ch["name"], "job": ch["job"], "region": ch["region"]}, hist, f["peers"]),
                 default=_clean)),
         })
     # Config order first (main character on the left), then anything else alphabetically

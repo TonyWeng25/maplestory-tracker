@@ -107,6 +107,13 @@ def _demo_peers(conn, rng, end: date, days: int = 30, n: int = 100):
                               (name, (end - timedelta(days=days)).isoformat())).fetchall():
             conn.execute("INSERT OR REPLACE INTO class_peers VALUES (?,?,?,?,?,?,?,?,?)",
                          (r[0], region, job, name, r[4], r[1], r[2], r[3], wid))
+        # Ranks follow lifetime EXP each day, as on the real leaderboard
+        for (d,) in conn.execute("SELECT DISTINCT snapshot_date FROM class_peers WHERE job=?", (job,)).fetchall():
+            rows = conn.execute("SELECT name FROM class_peers WHERE job=? AND snapshot_date=? ORDER BY total_exp DESC",
+                                (job, d)).fetchall()
+            for i, (nm,) in enumerate(rows):
+                conn.execute("UPDATE class_peers SET rank_job=? WHERE job=? AND snapshot_date=? AND name=?",
+                             (ranks[2] - n // 2 + i, job, d, nm))
 
 
 DEMO_NAMES = ["Aurelith", "Brisk", "Cobaltyx", "Dawnveil", "Emberly", "Frostnil", "Galewyn", "Hollowmint",
