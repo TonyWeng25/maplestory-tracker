@@ -161,12 +161,16 @@ def benchmark(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, max_days: int
 
 def rivals(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, n_above: int = 3, n_below: int = 2,
            max_days: int = 7, trail_days: int = 14) -> dict | None:
-    """Closest characters above (to catch) and below (catching up) in the class leaderboard.
+    """Closest characters above (to catch) and below (catching up) in the class leaderboard of the
+    character's own world (Solis players only for a Solis character).
 
-    From the daily class-peer captures: EXP gap at the latest capture, each one's EXP/day over the last
+    From the daily class-peer captures (the region-wide class board around the character, kept to its world): EXP gap at the latest capture, each one's EXP/day over the last
     <= 7 days, and when the gap closes at those paces. `trail` = the gap on each capture of the last
     14 days (positive = ahead of you), to see it shrink or grow."""
     p = peers[(peers.job == char["job"]) & (peers.region == char["region"])]
+    world = char.get("world_id")
+    if world is not None and not pd.isna(world):
+        p = p[p.world_id == int(world)]
     if p.empty:
         return None
     dates = sorted(p.snapshot_date.unique())
@@ -196,10 +200,22 @@ def rivals(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, n_above: int = 3
                 "trail": [{"d": d, "gap": int(totals[d]) - int(mine_by_day[d])}
                           for d in sorted(totals) if d >= trail_from and d in mine_by_day]}
 
+    # Rank in the world's class ranking: the capture is a contiguous slice of the region board, so the
+    # world's players in it are consecutive in the world ranking too. Count from your own world rank.
+    my_wrank = hist.set_index("snapshot_date").get("rank_job_world", pd.Series(dtype=float)).get(end)
+    order = sorted([*latest.total_exp.astype("int64"), me], reverse=True)
+    me_i = order.index(me)
+    world_rank = (lambda t: int(my_wrank) + order.index(int(t)) - me_i) if my_wrank is not None and not pd.isna(my_wrank) else None
     above = latest[latest.total_exp > me].sort_values("total_exp").head(n_above)
     below = latest[latest.total_exp <= me].sort_values("total_exp", ascending=False).head(n_below)
+    if world_rank:
+        above, below = above.copy(), below.copy()
+        for df in (above, below):
+            df["rank_job"] = [world_rank(t) for t in df.total_exp]
     return {"date": end, "start": start, "days": span, "your_pace": my_pace,
-            "your_rank": _clean(p[(p.snapshot_date == end) & is_me].rank_job.max()) if is_me.any() else None,
+            "world": world_name(int(world)) if world is not None and not pd.isna(world) else None,
+            "your_rank": int(my_wrank) if world_rank else
+                         (_clean(p[(p.snapshot_date == end) & is_me].rank_job.max()) if is_me.any() else None),
             "above": [row(r, "above") for _, r in above.iterrows()],
             "below": [row(r, "below") for _, r in below.iterrows()]}
 
@@ -269,7 +285,7 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
                 benchmark({"name": ch["name"], "job": ch["job"], "region": ch["region"]}, hist, f["peers"]),
                 default=_clean)),
             "rivals": json.loads(json.dumps(
-                rivals({"name": ch["name"], "job": ch["job"], "region": ch["region"]}, hist, f["peers"]),
+                rivals({"name": ch["name"], "job": ch["job"], "region": ch["region"], "world_id": ch.get("world_id")}, hist, f["peers"]),
                 default=_clean)),
         })
     # Config order first (main character on the left), then anything else alphabetically

@@ -48,7 +48,8 @@ of my class?* and *who plays what at endgame?*
     your slowest one (last 30 days), expected at your usual pace. The same range is shown next to the ETA and in the goals.
   - **EXP calendar** — GitHub-style grid, one column per GMS week (Thursday → Wednesday), colours scaled on your own
     days, level-ups ringed; active days, current and longest streak, best day.
-  - **Rivals** — the 3 characters just above you in your class ranking and the 2 just below: EXP gap, their pace,
+  - **Rivals** — the 3 characters just above you in your class ranking **of your own world** (Solis players only for a
+    Solis character, with their Solis class rank) and the 2 just below: EXP gap, their pace,
     when you pass them (or they pass you) at the current paces, and the gap over the last 2 weeks.
 - **Date range** — one control above the charts (**7D** by default · 14D · 30D · 3M · 6M · 1Y · All) sets every chart of
   the page at once; it is mirrored in the pinned bar and remembered by your browser. Options longer than the

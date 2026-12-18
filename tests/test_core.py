@@ -749,6 +749,13 @@ def test_rivals_above_and_below_with_catch_up_dates():
     chaser = r["below"][0]
     assert chaser["gap"] == -60 and chaser["closing"] == 20 - 100 < 0                  # falls behind
     assert [t["gap"] for t in slow["trail"]] == [800, 150]
+    # Kept to the character's world, ranked in that world's class ranking (counted from your own rank)
+    peers.loc[peers.name.isin(["Slow", "Chaser"]), "world_id"] = 30
+    hist["rank_job_world"] = [12, 10]
+    r = export.rivals({"name": "Me", "job": "Hero", "region": "eu", "world_id": 46}, hist, peers)
+    assert r["world"] == "Solis" and r["your_rank"] == 10
+    assert [(x["name"], x["rank"]) for x in r["above"]] == [("Fast", 9), ("Far", 8)]
+    assert [(x["name"], x["rank"]) for x in r["below"]] == [("Idle", 11)]
 
 
 def test_insights_class_trend_is_aligned_on_complete_weeks(tmp_path, monkeypatch):

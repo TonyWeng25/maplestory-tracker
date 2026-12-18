@@ -737,8 +737,8 @@
         <span class="rv-gap num">${signedBig(r.gap)}</span>
         ${rivalVerdict(r, side)}</li>`).join("");
     return `<section class="card section reveal rivals" style="--i:6">
-      <div class="card-head"><div><div class="eyebrow">Rivals</div><h2>Next targets in the ${esc(c.job)} ranking</h2>
-        <p class="hint">Class ranking GMS ${esc((c.region || "").toUpperCase())}${R.your_rank ? ` · you are #${int(R.your_rank)}` : ""} ·
+      <div class="card-head"><div><div class="eyebrow">Rivals</div><h2>Next targets in the ${R.world ? esc(R.world) + " " : ""}${esc(c.job)} ranking</h2>
+        <p class="hint">${R.world ? `${esc(R.world)} players only` : `Class ranking GMS ${esc((c.region || "").toUpperCase())}`}${R.your_rank ? ` · you are #${int(R.your_rank)}` : ""} ·
           paces over ${R.days} day${R.days > 1 ? "s" : ""} (${dshort(R.start)} – ${dshort(R.date)}) · you: ${R.your_pace === null ? "—" : big(R.your_pace) + " EXP/day"}</p></div></div>
       <div class="grid g-2 rivals-grid">
         <div>
