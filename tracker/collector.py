@@ -217,7 +217,7 @@ def is_new_data(conn, snap: dict) -> bool:
     return False
 
 
-def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = None) -> list[dict]:
+def collect(db_path=db.DEFAULT_DB, config_path=CONFIG) -> list[dict]:
     """Collect every configured character and store the day's snapshot (one row per day).
 
     Several runs a day: each one replaces the day's row, so the last run of the day is kept. When no
@@ -227,7 +227,7 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = N
     """
     now = datetime.now(timezone.utc)
     conn = db.connect(db_path)
-    results, raw, clients = [], {}, {}
+    results, clients = [], {}
     fetched: list[tuple[NexonClient, str, dict]] = []
 
     for char in load_config(config_path):
@@ -240,7 +240,6 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = N
         except NexonError as exc:
             log.error("  ✗ %s", exc)
             continue
-        raw[name] = responses
         fetched.append((client, region, snap))
         log.info("  ✓ Lv.%s (%s) · %s · %s · rank #%s",
                  snap["level"], "MAX" if snap["exp_pct"] is None else f"{snap['exp_pct']:.2f} %", snap["job"],
@@ -268,8 +267,4 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG, raw_dump: Path | None = N
         log.info("Legion shared across the account: %s snapshot(s) filled", shared)
     conn.commit()
     conn.close()
-    if raw_dump and fresh:
-        raw_dump.parent.mkdir(parents=True, exist_ok=True)
-        raw_dump.write_text(json.dumps({"fetched_at": now.isoformat(), "responses": raw},
-                                       indent=1, ensure_ascii=False))
     return results

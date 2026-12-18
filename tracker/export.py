@@ -237,11 +237,20 @@ def _neighbours(nb: pd.DataFrame, name: str, last) -> dict:
     return out
 
 
-def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> dict:
+def _safe_img(url) -> str | None:
+    """Avatar URL from Nexon, published only if it is an https address on a Nexon host."""
+    url = _clean(url)
+    if not isinstance(url, str):
+        return None
+    host = url.split("/")[2] if url.startswith("https://") and url.count("/") >= 3 else ""
+    return url if host == "nexon.net" or host.endswith(".nexon.net") else None
+
+
+def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG) -> dict:
     f = load_frames(db_path)
     cfg = {c["name"].lower(): c for c in load_config(config_path)} if Path(config_path).exists() else {}
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "copyright": COPYRIGHT, "demo": demo,
+           "copyright": COPYRIGHT,
            # Lifetime EXP needed to reach each level: lets the dashboard recompute goals in the browser
            "exp_to_reach": {str(l): v for l, v in levels.cumulative_at_level().items()},
            "characters": []}
@@ -267,7 +276,7 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, demo=False) -> di
         out["characters"].append({
             "name": ch["name"], "region": ch["region"], "label": c.get("label"),
             "world_name": _clean(ch["world_name"]) or world_name(_clean(ch["world_id"])),
-            "job": _clean(ch["job"]), "img_url": _clean(ch["img_url"]),
+            "job": _clean(ch["job"]), "img_url": _safe_img(ch["img_url"]),
             "world_scope": world_scope_label(ch["region"], _clean(ch["world_id"])),
             "first_seen": _clean(ch["first_seen"]),
             "latest": {k: _clean(v) for k, v in last.items()},
@@ -312,13 +321,13 @@ def build_insights(db_path=db.DEFAULT_DB) -> dict:
     """
     from .nexon import FINAL_JOBS
     conn = db.connect(db_path)
-    demo = pd.read_sql_query("SELECT * FROM demographics ORDER BY snapshot_date", conn)
+    dem = pd.read_sql_query("SELECT * FROM demographics ORDER BY snapshot_date", conn)
     tracked = pd.read_sql_query("SELECT DISTINCT job, region FROM characters", conn)
-    churn = {region: _churn(conn, region) for region in demo.region.unique()}
+    churn = {region: _churn(conn, region) for region in dem.region.unique()}
     conn.close()
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "regions": {}}
     cols = ["total", "ge_260", "ge_270", "ge_280", "ge_285", "ge_290", "ge_295", "ge_300"]
-    for region, d in demo.groupby("region"):
+    for region, d in dem.groupby("region"):
         n_jobs = d[d.scope == "job"].groupby("snapshot_date").key.nunique()
         complete = sorted(n_jobs[n_jobs >= len(FINAL_JOBS)].index)
         last = complete[-1] if complete else d.snapshot_date.max()

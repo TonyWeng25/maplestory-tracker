@@ -1,6 +1,6 @@
 /*! Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE). */
 /* Maple Tracker — static dashboard (GitHub Pages).
- * Reads data/dashboard.json (live) or data/demo.json (?demo), plus data/insights.json (GMS demographics).
+ * Reads data/dashboard.json (characters) and data/insights.json (GMS demographics).
  */
 (() => {
   "use strict";
@@ -8,7 +8,6 @@
   // ------------------------------------------------------------------ state
   const params = new URLSearchParams(location.search);
   const state = {
-    source: params.has("demo") ? "demo" : "real",
     view: params.get("view") || "characters",
     active: params.get("c") || null,
     pinned: (() => { try { return localStorage.getItem("mt-pinned") === "1"; } catch (_) { return false; } })(),
@@ -180,7 +179,7 @@
     return r.json();
   }
   async function load() {
-    const file = state.source === "demo" ? "data/demo.json" : "data/dashboard.json";
+    const file = "data/dashboard.json";
     const [d, ins] = await Promise.allSettled([getJson(file), getJson("data/insights.json")]);
     state.data = d.status === "fulfilled" ? d.value : { characters: [], error: `Could not read ${file}.` };
     state.insights = ins.status === "fulfilled" ? ins.value : null;
@@ -188,8 +187,6 @@
     applyOrder();
     const names = state.data.characters.map((c) => c.name);
     if (!names.includes(state.active)) state.active = names[0] || null;
-    document.querySelectorAll("[data-source]").forEach((b) => b.classList.toggle("on", b.dataset.source === state.source));
-    document.getElementById("demo-banner").hidden = state.source !== "demo";
     const gen = state.data.generated_at ? new Date(state.data.generated_at) : null;
     const region = (state.data.characters[0]?.region || "eu").toUpperCase();
     document.getElementById("updated").textContent = gen
@@ -199,15 +196,11 @@
   }
   function setUrl() {
     const u = new URL(location.href);
-    state.source === "demo" ? u.searchParams.set("demo", "") : u.searchParams.delete("demo");
     u.searchParams.set("view", state.view);
     state.active ? u.searchParams.set("c", state.active) : u.searchParams.delete("c");
     state.view === "recap" && state.recapWeek ? u.searchParams.set("w", state.recapWeek) : u.searchParams.delete("w");
     history.replaceState(null, "", u);
   }
-  document.querySelectorAll("[data-source]").forEach((b) => b.addEventListener("click", () => {
-    state.source = b.dataset.source; setUrl(); load();
-  }));
   document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
     state.view = b.dataset.view; setUrl(); render(); scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
   }));
@@ -304,9 +297,15 @@
   }
 
   const sprite = (c, cls = "sprite", lazy = true) => c.img_url
-    ? `<img class="${cls}" src="${esc(c.img_url)}" alt="${esc(c.name)}" loading="${lazy ? "lazy" : "eager"}" referrerpolicy="no-referrer"
-         onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'sprite-ph',textContent:this.alt.charAt(0)}))">`
+    ? `<img class="${cls}" src="${esc(c.img_url)}" alt="${esc(c.name)}" loading="${lazy ? "lazy" : "eager"}" referrerpolicy="no-referrer" data-sprite>`
     : `<span class="sprite-ph">${esc(c.name[0])}</span>`;
+
+  // A sprite that fails to load becomes its initial (one listener: inline handlers are blocked by the CSP)
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (img instanceof HTMLImageElement && img.hasAttribute("data-sprite"))
+      img.replaceWith(Object.assign(document.createElement("span"), { className: "sprite-ph", textContent: img.alt.charAt(0) }));
+  }, true);
 
   // ------------------------------------------------------------------ render
   function render() {
@@ -330,19 +329,17 @@
     if (state.view === "insights") renderInsights(view);
     else if (d.error || !d.characters.length) {
       view.innerHTML = `<div class="notice">${esc(d.error || "No character in the database yet.")}
-        Run <code>python -m tracker update</code> then reload, or <button class="btn primary" data-go-demo>open the demo</button></div>`;
+        Run the <b>Daily snapshot</b> workflow, then reload.</div>`;
     } else if (state.view === "compare") renderCompare(view);
     else if (state.view === "recap") renderRecap(view);
     else renderCharacter(view, d.characters.find((c) => c.name === state.active));
-    view.querySelectorAll("[data-go-demo]").forEach((b) =>
-      b.addEventListener("click", () => document.querySelector('[data-source="demo"]').click()));
     countUp(view);
     requestAnimationFrame(() => view.querySelectorAll(".xp > i[data-w]").forEach((el) => (el.style.width = el.dataset.w + "%")));
     view.querySelectorAll(".gauge .fill[data-off]").forEach((el) => requestAnimationFrame(() => (el.style.strokeDashoffset = el.dataset.off)));
   }
 
-  // ------------------------------------------------------------------ character order (per browser, per data source)
-  const orderKey = () => `mt-order:${state.source}`;
+  // ------------------------------------------------------------------ character order (per browser)
+  const orderKey = () => "mt-order:real";           // key kept from the demo era: saved orders survive
   function applyOrder() {
     let saved = [];
     try { saved = JSON.parse(localStorage.getItem(orderKey()) || "[]"); } catch (_) { saved = []; }
@@ -422,16 +419,14 @@
   }
   function culvertForm(c) {
     const week = gmsWeek(), cur = (c.weekly || []).find((x) => x.week_start === week && x.culvert !== null);
-    const live = state.source !== "demo";
     return `<form class="cv-form" data-cv-form novalidate>
       <label for="cv-in">This week <small>· from Thu ${dshort(week)}</small></label>
       <div class="cv-row">
         <input id="cv-in" class="gi" inputmode="numeric" autocomplete="off" placeholder="${cur ? int(cur.culvert) : "e.g. 160,000"}"
-          aria-describedby="cv-msg" ${live ? "" : "disabled"}>
-        <button class="btn primary" type="submit" ${live ? "" : "disabled"}>${cur ? "Update" : "Record"} on GitHub ↗</button>
+          aria-describedby="cv-msg">
+        <button class="btn primary" type="submit">${cur ? "Update" : "Record"} on GitHub ↗</button>
       </div>
-      <p class="cv-msg" id="cv-msg" data-cv-msg>${!live ? "Demo data: switch to Live to record a score."
-        : cur ? `Recorded this week: <b>${int(cur.culvert)}</b>. A new score replaces it.`
+      <p class="cv-msg" id="cv-msg" data-cv-msg>${cur ? `Recorded this week: <b>${int(cur.culvert)}</b>. A new score replaces it.`
         : "Opens a pre-filled GitHub form: click <b>Create</b>, the score shows up here about a minute later."}</p>
     </form>`;
   }
@@ -582,7 +577,7 @@
       </div>
 
       ${h.length < 2 ? `<div class="notice">Only one snapshot so far (${date(Lt.snapshot_date)}). Charts fill in automatically every day;
-        until then the pace is estimated from Nexon's weekly ranking. <button class="btn primary" data-go-demo>Preview with the demo</button></div>` : ""}
+        until then the pace is estimated from Nexon's weekly ranking.</div>` : ""}
 
       <div class="chart-toolbar section reveal" style="--i:3">
         <div><span class="eyebrow">Charts</span><span class="range-note" data-range-note></span></div>
@@ -978,7 +973,7 @@
     const v = parseFloat(m[1]) * ({ "": 1, k: 1e3, m: 1e6, b: 1e9, t: 1e12, q: 1e15 })[m[2]];
     return Number.isFinite(v) && v > 0 ? v : null;
   }
-  const goalsKey = (c) => `mt-goals:${state.source}:${c.name}`;
+  const goalsKey = (c) => `mt-goals:real:${c.name}`;  // key kept from the demo era: saved goals survive
   function loadGoals(c) {
     try {
       const saved = JSON.parse(localStorage.getItem(goalsKey(c)));
@@ -1532,7 +1527,7 @@
     const region = esc((regionKey || "").toUpperCase());
     const has = (v) => v !== null && v !== undefined;
     const tracked = new Set(R.tracked_jobs || []);
-    const chars = (state.source === "real" ? state.data?.characters : []) || [];
+    const chars = state.data?.characters || [];
     const share = (a, b) => (b && has(a) ? pct(a / b * 100, 2) : "—");
     // Week-on-week change, e.g. "▲ 274" (nothing when the previous week has no value for it)
     const prevNote = R.prev_date ? `vs the week of ${date(R.prev_date)}` : "";
@@ -1863,6 +1858,9 @@
   }
 
   // ------------------------------------------------------------------ boot
+  if (params.has("demo")) {                    // old links to the removed demo mode open the live data
+    const u = new URL(location.href); u.searchParams.delete("demo"); history.replaceState(null, "", u);
+  }
   if (location.hostname.endsWith(".github.io")) {
     const user = location.hostname.split(".")[0], repo = location.pathname.split("/").filter(Boolean)[0] || "";
     document.getElementById("repo-link").href = `https://github.com/${user}/${repo}`;

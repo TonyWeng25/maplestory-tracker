@@ -55,7 +55,7 @@ def test_progress_view_computes_daily_gain(tmp_path):
 
 
 def test_collect_end_to_end_with_mocked_api(tmp_path, monkeypatch):
-    """Full collect() path: HTTP layer mocked with the real payloads, DB + raw dump checked."""
+    """Full collect() path: HTTP layer mocked with the real payloads, DB checked."""
     from tracker import nexon
     raw = json.loads(FIXTURE.read_text())["responses"]["Saffronyx"]
     board_of = {"world": "world", "job": "job", "legion": "legion", "achievement": "achievement", "fame": "fame"}
@@ -75,12 +75,11 @@ def test_collect_end_to_end_with_mocked_api(tmp_path, monkeypatch):
     monkeypatch.setattr(nexon.time, "sleep", lambda s: None)   # no pacing in tests
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps({"characters": [{"name": "saffronyx", "region": "eu"}]}))
-    snaps = collector.collect(tmp_path / "t.db", cfg, raw_dump=tmp_path / "raw.json")
+    snaps = collector.collect(tmp_path / "t.db", cfg)
     assert len(snaps) == 1 and snaps[0]["character"] == "Saffronyx"
     conn = db.connect(tmp_path / "t.db")
     row = conn.execute("SELECT * FROM v_latest").fetchone()
     assert (row["level"], row["rank_job"], row["legion_level"], row["fame"]) == (294, 38, 10_055, 222)
-    assert json.loads((tmp_path / "raw.json").read_text())["responses"]["saffronyx"]["overall"]["level"] == 294
 
 
 def test_demographics_count_matches_brute_force():
@@ -214,14 +213,18 @@ def test_old_database_drops_flag_race_and_keeps_culvert(tmp_path):
     assert tuple(conn.execute("SELECT culvert, note FROM weekly_manual").fetchone()) == (156023, "note")
 
 
-def test_demo_database_builds_a_full_dashboard(tmp_path):
-    from tracker import demo, export
-    path = demo.generate(days=40, path=tmp_path / "demo.db")
-    d = export.build_dashboard(db_path=path, demo=True)
-    assert [c["name"] for c in d["characters"]][:1] == ["Saffronyx"]
+def test_real_database_builds_a_full_dashboard(tmp_path):
+    """The repository's own database (copied) exports a complete dashboard and insights file."""
+    import shutil
+    from tracker import export
+    path = tmp_path / "copy.db"
+    shutil.copy(db.DEFAULT_DB, path)
+    d = export.build_dashboard(db_path=path)
+    assert d["characters"] and "demo" not in d
     for c in d["characters"]:
-        assert len(c["history"]) == 40 and c["benchmark"]["status"] == "ok"
-        assert all("flag_race" not in w for w in c["weekly"])
+        assert c["history"] and {"pace", "eta", "benchmark", "rivals", "weekly"} <= set(c)
+        assert c["img_url"] is None or c["img_url"].startswith("https://")
+    assert export.build_insights(db_path=path)["regions"]
 
 
 def test_late_scheduled_run_is_filed_under_previous_day():
@@ -497,7 +500,7 @@ def _run_at(monkeypatch, when, tmp_path):
     monkeypatch.setattr(collector, "datetime", FixedDatetime)
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps({"characters": [{"name": "Saffronyx", "region": "eu"}]}))
-    return collector.collect(tmp_path / "t.db", cfg, raw_dump=tmp_path / "raw.json")
+    return collector.collect(tmp_path / "t.db", cfg)
 
 
 def test_repeated_runs_store_one_snapshot_per_day_and_only_new_data(tmp_path, monkeypatch):
@@ -509,12 +512,10 @@ def test_repeated_runs_store_one_snapshot_per_day_and_only_new_data(tmp_path, mo
 
     assert _run_at(monkeypatch, datetime(2026, 12, 8, 14, 37, tzinfo=utc), tmp_path)[0]["stored"]
     assert rows() == [("2026-12-08", 100_000_000_000_000, "14:37")]
-    mtime = (tmp_path / "raw.json").stat().st_mtime_ns
 
-    # Same data a few hours later (Nexon not refreshed): nothing written, raw dump untouched
+    # Same data a few hours later (Nexon not refreshed): nothing written
     assert not _run_at(monkeypatch, datetime(2026, 12, 8, 17, 37, tzinfo=utc), tmp_path)[0]["stored"]
     assert rows() == [("2026-12-08", 100_000_000_000_000, "14:37")]
-    assert (tmp_path / "raw.json").stat().st_mtime_ns == mtime
 
     # Nexon refreshed in the evening: the day's row is replaced (still one row for the day)
     exp["v"] += 5_000_000_000_000
@@ -542,10 +543,6 @@ def test_update_skips_exports_when_nothing_is_new(tmp_path, monkeypatch):
     assert cli.cmd_update(A()) == 0 and exported == []
     monkeypatch.setattr(collector, "collect", lambda *a, **k: [{"stored": True}])
     assert cli.cmd_update(A()) == 0 and exported == [2, 1]
-    exported.clear()                                   # nothing new, but a data fix changed stored data
-    monkeypatch.setattr(collector, "collect", lambda *a, **k: [{"stored": False}])
-    monkeypatch.setattr(db, "FIXES_APPLIED", ["some-fix"])
-    assert cli.cmd_update(A()) == 0 and exported == [1]
 
 
 # ---------------------------------------------------------------- Culvert entry from the dashboard (issue form)
@@ -689,25 +686,6 @@ def test_keep_order_clamps_a_level_counted_another_day(tmp_path):
     assert conn.execute("SELECT ge_295 FROM demographics").fetchone()[0] == 30
 
 
-def test_data_fix_applied_once(tmp_path, monkeypatch):
-    import json
-    fixes = tmp_path / "fixes"; fixes.mkdir()
-    (fixes / "f1.json").write_text(json.dumps({"table": "demographics", "snapshot_date": "2026-12-10", "rows": [
-        {"region": "eu", "scope": "world", "key": "Luna", "ge_290": 450, "ge_300": 14}]}))
-    path = tmp_path / "t.db"
-    conn = db.connect(path)
-    conn.execute("INSERT INTO demographics (snapshot_date, region, scope, key, ge_290, ge_295, ge_300) "
-                 "VALUES ('2026-12-10','eu','world','Luna',444,500,13)"); conn.commit(); conn.close()
-    monkeypatch.setattr(db, "FIXES_DIR", fixes)
-    monkeypatch.setattr(db, "FIXES_APPLIED", [])
-    conn = db.connect(path)
-    assert tuple(conn.execute("SELECT ge_290, ge_295, ge_300 FROM demographics").fetchone()) == (450, 450, 14)
-    assert db.FIXES_APPLIED == ["f1"]
-    conn.execute("UPDATE demographics SET ge_290 = 1"); conn.commit(); conn.close()
-    db.FIXES_APPLIED.clear()
-    conn = db.connect(path)                                                   # not applied twice
-    assert conn.execute("SELECT ge_290 FROM demographics").fetchone()[0] == 1 and db.FIXES_APPLIED == []
-
 
 def test_pace_range_frames_the_projection():
     """Slowest / fastest 7-day pace over the last 30 days; a missed day is shared out, not a zero."""
@@ -827,3 +805,34 @@ def test_roster_lists_lv290_once_a_week_and_churn_counts_departures(tmp_path, mo
     assert wk["worlds"]["Luna"] == {"base": 3, "left": 1, "joined": 1}
     assert wk["worlds"]["Solis"] == {"base": 23, "left": 1, "joined": 0}
     assert {j["key"]: j["left"] for j in ch["jobs"]} == {"Ren": 1, "Bishop": 1, "Hero": 0}
+
+
+def test_untrusted_inputs_are_kept_to_one_short_line(tmp_path, monkeypatch, capsys):
+    from tracker import __main__ as cli
+    assert cli.one_line("a\nb\r\nmessage=pwned\tc") == "a b message=pwned c"
+    assert len(cli.one_line("x" * 500)) == 200
+    assert cli.NAME_RE.match("Saffronyx") and cli.NAME_RE.match("Hayakí") and cli.NAME_RE.match("19991229")
+    for bad in ("", "a", "Bad Name", "x;rm -rf", "<script>", "a" * 14, "name\n"):
+        assert not cli.NAME_RE.match(bad), bad
+
+    class A:
+        name, region, label = "bad name; echo", "eu", "Mule"
+    assert cli.cmd_add_character(A()) == 1          # refused before any request
+
+    # Issue form: a multi-line field cannot add lines to $GITHUB_OUTPUT
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("ISSUE_BODY", "### Character\n\nNobody\nmessage=injected\n\n### Culvert score\n\n100k\n")
+    class B:
+        db = str(tmp_path / "t.db")
+    assert cli.cmd_issue_entry(B()) == 1
+    lines = out.read_text().splitlines()
+    assert len(lines) == 1 and lines[0].startswith("message=❌")
+
+
+def test_only_nexon_avatar_urls_are_published():
+    from tracker.export import _safe_img
+    assert _safe_img("https://msavatar1.nexon.net/Character/ABC.png")
+    for bad in ("javascript:alert(1)", "http://msavatar1.nexon.net/x.png", "https://evil.com/nexon.net/x.png",
+                "https://nexon.net.evil.com/x.png", None, float("nan")):
+        assert _safe_img(bad) is None, bad

@@ -11,9 +11,7 @@
                               record the Culvert score (defaults to the current week)
   add-character NAME [--region eu|na] [--label TXT]
                               check NAME exists in the rankings, then add it to the config
-  import-raw FILE [--date YYYY-MM-DD]
-                              rebuild a snapshot from a saved raw API dump (tests, backfill)
-  demo                        build data/demo.db + docs/data/demo.json with simulated history
+  issue-entry                 record a Culvert score sent with the dashboard's GitHub form ($ISSUE_BODY)
 """
 
 from __future__ import annotations
@@ -22,6 +20,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -30,11 +29,18 @@ from . import collector, db, export, insights
 from .nexon import NexonClient, NexonError, world_name
 
 ROOT = Path(__file__).resolve().parent.parent
-LAST_RUN = ROOT / "data" / "last_run.json"
+# GMS names: letters (accents included) and digits only, 2 to 13 characters
+NAME_RE = re.compile(r"\A[^\W_]{2,13}\Z")   # \Z: no trailing newline either
+
+
+def one_line(text, limit: int = 200) -> str:
+    """Untrusted text (workflow inputs, issue forms) as a single short line: no line breaks or
+    control characters can reach a log, $GITHUB_OUTPUT or a comment."""
+    return " ".join(str(text or "").split())[:limit]
 
 
 def cmd_collect(a):
-    snaps = collector.collect(a.db, raw_dump=LAST_RUN)
+    snaps = collector.collect(a.db)
     if not snaps:
         logging.error("No character collected.")
         return 1
@@ -115,16 +121,12 @@ def cmd_demographics(a):
 
 
 def cmd_update(a):
-    snaps = collector.collect(a.db, raw_dump=LAST_RUN)
+    snaps = collector.collect(a.db)
     if not snaps:
         logging.error("No character collected.")
         return 1
     if not any(s["stored"] for s in snaps):
-        if db.FIXES_APPLIED:                     # a stored-data fix was applied: publish it
-            logging.info("Data fixes applied (%s): exporting.", ", ".join(db.FIXES_APPLIED))
-            cmd_export(a)
-        else:
-            logging.info("Nothing new from Nexon: peers and exports left as they are.")
+        logging.info("Nothing new from Nexon: peers and exports left as they are.")
         return 0
     code = 0
     try:
@@ -143,7 +145,10 @@ def cmd_weekly(a):
         logging.error("'%s' is not in the database yet: run `collect` first.", a.character)
         return 1
     name = row[0]
-    db.upsert_weekly(conn, name, week.isoformat(), a.culvert, a.note,
+    if not 0 <= a.culvert <= 10_000_000:
+        logging.error("Culvert score out of range: %s", a.culvert)
+        return 1
+    db.upsert_weekly(conn, name, week.isoformat(), a.culvert, one_line(a.note) or None,
                      datetime.now(timezone.utc).isoformat(timespec="seconds"))
     conn.commit()
     logging.info("✓ %s · week of %s · Culvert=%s", name, week, a.culvert)
@@ -185,6 +190,7 @@ def cmd_issue_entry(a):
     out = os.environ.get("GITHUB_OUTPUT")
 
     def reply(msg: str, code: int) -> int:
+        msg = one_line(msg, 300)                 # the form is free text: one line, short, in the output
         logging.info(msg) if code == 0 else logging.error(msg)
         if out:
             with open(out, "a", encoding="utf-8") as fh:
@@ -193,14 +199,14 @@ def cmd_issue_entry(a):
 
     try:
         score = parse_score(f.get("culvert score", ""))
-        week = f.get("week (any day of it)", "") or None
+        week = one_line(f.get("week (any day of it)", ""), 10) or None
         if week:
             date.fromisoformat(week)
     except ValueError as exc:
         return reply(f"❌ Not recorded: {exc}.", 1)
 
     class Args:
-        db, character, culvert, note = a.db, f.get("character", ""), score, None
+        db, character, culvert, note = a.db, one_line(f.get("character", ""), 40), score, None
     Args.week = week
     if cmd_weekly(Args) != 0:
         return reply(f"❌ Not recorded: '{Args.character}' is not a tracked character.", 1)
@@ -209,6 +215,10 @@ def cmd_issue_entry(a):
 
 
 def cmd_add_character(a):
+    a.name, a.label = one_line(a.name, 40), one_line(a.label, 30) or None
+    if not NAME_RE.match(a.name):
+        logging.error("'%s' is not a valid character name (letters and digits, 2 to 13).", a.name)
+        return 1
     cfg_path = collector.CONFIG
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     if any(c["name"].lower() == a.name.lower() for c in cfg["characters"]):
@@ -230,30 +240,6 @@ def cmd_add_character(a):
     cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     logging.info("✓ Added: %s · Lv.%s %s · %s", row["characterName"], row["level"],
                  row["jobName"], world_name(row["worldID"]))
-    return 0
-
-
-def cmd_import_raw(a):
-    raw = json.loads(Path(a.file).read_text(encoding="utf-8"))
-    when = (datetime.fromisoformat(a.date).replace(tzinfo=timezone.utc) if a.date
-            else datetime.fromisoformat(raw["fetched_at"]))
-    regions = {c["name"].lower(): c.get("region", "eu") for c in collector.load_config()}
-    conn = db.connect(a.db)
-    for name, responses in raw["responses"].items():
-        s = collector.build_snapshot(name, responses, when)
-        db.upsert_character(conn, s["character"], regions.get(name.lower(), "eu"), s["world_id"],
-                            world_name(s["world_id"]), s["job"], s["img_url"], s["snapshot_date"])
-        db.upsert_snapshot(conn, s)
-        logging.info("✓ %s %s Lv.%s (%.2f %%)", s["snapshot_date"], s["character"], s["level"], s["exp_pct"])
-    conn.commit()
-    return 0
-
-
-def cmd_demo(a):
-    from . import demo
-    path = demo.generate()
-    out = export.write_dashboard(path=ROOT / "docs" / "data" / "demo.json", db_path=path, demo=True)
-    logging.info("Demo: %s + %s", path.relative_to(ROOT), out.relative_to(ROOT))
     return 0
 
 
@@ -283,11 +269,6 @@ def main(argv=None):
     ac.add_argument("--region", default="eu", choices=["eu", "na"])
     ac.add_argument("--label")
     ac.set_defaults(fn=cmd_add_character)
-    ir = sub.add_parser("import-raw")
-    ir.add_argument("file")
-    ir.add_argument("--date")
-    ir.set_defaults(fn=cmd_import_raw)
-    sub.add_parser("demo").set_defaults(fn=cmd_demo)
     a = p.parse_args(argv)
     return a.fn(a)
 

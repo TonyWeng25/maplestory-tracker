@@ -68,7 +68,7 @@ of my class?* and *who plays what at endgame?*
   rising and falling most. **Leaderboard departures**: the weekly job lists every Lv 290+ character of each world
   (~180 extra requests in EU); a name missing the next week has left the rankings (deleted or banned — a level
   never goes down). Likely renames (same class, world and EXP) are matched and counted apart. Per world and per class.
-- Light / dark theme, phone layout, demo mode with simulated data.
+- Light / dark theme, phone layout.
 
 ## Analysis notebooks
 
@@ -102,10 +102,8 @@ maplestory-tracker/
 │   ├── collector.py            9 boards + leaderboard neighbours → 1 snapshot / character / day
 │   ├── insights.py             class peers + GMS demographics (interpolation search)
 │   ├── db.py                   SQLite schema, migrations, analysis views
-│   ├── fixes/                  one-off corrections of stored data, applied once by the next run
 │   ├── levels.py               EXP table 1→300, %, projections
-│   ├── export.py               dashboard JSON, Excel, CSV
-│   └── demo.py                 simulated history (separate database)
+│   └── export.py               dashboard JSON, Excel, CSV
 ├── data/                       database + exports (committed by the bot)
 ├── docs/                       the website (GitHub Pages)
 ├── notebooks/                  01 → 03
@@ -121,7 +119,6 @@ python -m tracker update                      # today's snapshot + neighbours + 
 python -m tracker demographics --budget 90    # weekly GMS counts (resumable within the week)
 python -m tracker weekly -c Saffronyx --culvert 61500
 python -m tracker add-character MyAlt --region eu --label Mule
-python -m tracker demo                        # simulated data to try the dashboard
 
 python -m http.server -d docs 8000            # → http://localhost:8000
 python -m pytest -q
@@ -253,11 +250,22 @@ automatically when the tracker opens them.
 - **API**: `https://www.nexon.com/api/maplestory/ranking/v1/no-auth/{eu|na}/{overall|world|job|legion|achievement|fame}` —
   undocumented, no key, used by the official rankings page (checked 7 Dec 2026). `page_index` is a *start rank*
   (10 rows per call). On the `job` board, `reboot_index=1` / `2` restricts to Heroic / Interactive worlds —
-  in EU that is exactly Solis / Luna. The API may change without notice: `tests/` and `data/last_run.json` help diagnose.
+  in EU that is exactly Solis / Luna. The API may change without notice: `tests/` (real API payloads as fixtures) help diagnose.
 - A character absent from the rankings (too low, renamed, banned) cannot be tracked.
 - **EXP table**: whackybeanz.com (KMS table; the GMS difference is negligible).
-- **Demo data** (`python -m tracker demo`) lives in `data/demo.db` and is never mixed with real data;
-  the dashboard shows a "Demo mode" banner and notebooks stamp "simulated data" on every chart.
+
+## Security
+
+- **No secret in the repository.** The workflows only use the built-in `GITHUB_TOKEN` (write access to this
+  repository's contents, plus issues for the Culvert form). The personal access token used by cron-job.org
+  lives only in cron-job.org (fine-grained, this repository only, *Actions* read/write).
+- **Untrusted input never reaches a shell.** Workflow inputs and issue forms are passed as environment
+  variables, never pasted into a script; the tracker keeps them to one short line, checks character names
+  (letters and digits, 2–13) and Culvert scores (0 – 10,000,000).
+- **Culvert issues are processed only when opened by the repository owner**; anyone else's issue is ignored.
+- **Website**: a Content-Security-Policy allows only this site, the chart library, Google Fonts and Nexon's avatar
+  host; the chart library is pinned and integrity-checked (SRI); every name shown is HTML-escaped and avatar
+  URLs are published only for Nexon hosts.
 
 ## License & attribution
 

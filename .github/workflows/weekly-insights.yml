@@ -1,5 +1,6 @@
 # Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
-# Weekly GMS demographics: counts Lv 260/270/280/290/300 characters per class and per world (56 boards).
+# Weekly GMS demographics: counts Lv 260/270/280/285/290/295/300 characters per class and per world (56 boards),
+# then lists every Lv 290+ character of each world (who leaves the leaderboards, ~180 requests).
 # Nexon slows down requests coming from GitHub's servers, so the job works in passes of at most
 # 90 minutes: each pass resumes where the previous one stopped (snapshots are filed under the
 # week's Thursday), and a pass that finds the week complete stops after a few seconds.

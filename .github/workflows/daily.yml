@@ -41,7 +41,7 @@ jobs:
         run: |
           git config user.name  "maple-tracker-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add data/maplestory.db data/last_run.json data/export docs/data/dashboard.json docs/data/insights.json
+          git add data/maplestory.db data/export docs/data/dashboard.json docs/data/insights.json
           git diff --cached --quiet && echo "Nothing new." && exit 0
           day=$(python -c "from datetime import datetime, timezone; from tracker.collector import snapshot_day; print(snapshot_day(datetime.now(timezone.utc)))")
           git commit -m "data: snapshot $day (run $(date -u +%H:%M) UTC)"
