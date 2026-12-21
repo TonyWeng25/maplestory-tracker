@@ -56,9 +56,10 @@ of my class?* and *who plays what at endgame?*
   history so far are dimmed (they show the same as *All*). The weekly Culvert chart always shows at least 8 weeks.
 - **Compare** — EXP per day of every character on one chart, each one's share of the period's EXP (doughnut),
   Culvert per week side by side (grouped bars) and a summary table; the period selector can be **pinned**.
-- **Recap** — the GMS week (Thursday → Wednesday) in one page, final every Thursday: EXP of the account and of
-  each character, EXP per day, level-ups, Culvert, active days, class rank moves and automatic highlights;
-  ‹ › to browse past weeks. Week-on-week changes only against a fully tracked week.
+- **Recap** — the GMS week (Thursday → Wednesday) in one page, opening on the **week in progress**: EXP of the
+  account and of each character, EXP per day, level-ups, Culvert, active days, class rank moves and automatic
+  highlights; ‹ › to browse past weeks. A week in progress is compared with the same days of the previous week,
+  and only when those days were all tracked.
 - **GMS Insights** — endgame population per class and world (Lv 260+ to 300), with a level selector that can be
   **pinned**, and the change since the previous week (▲ ▼) on every count, plus the classes that moved most.
   The change is a *net* one: characters who reached the level minus characters who left the leaderboards
