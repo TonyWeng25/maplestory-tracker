@@ -15,6 +15,7 @@ permissions:
 concurrency:
   group: tracker-data
   cancel-in-progress: false
+  queue: max                 # wait in line: by default a new run cancels the one already waiting
 
 jobs:
   record:
@@ -43,6 +44,7 @@ jobs:
           git add data/maplestory.db data/export docs/data/dashboard.json docs/data/insights.json
           git diff --cached --quiet && exit 0
           git commit -m "data: Culvert entry (issue #${{ github.event.issue.number }})"
+          git pull -q --rebase --autostash     # a file changed by hand during the run
           git push
       - name: Reply and close
         if: always()

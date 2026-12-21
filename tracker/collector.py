@@ -80,8 +80,22 @@ def build_snapshot(name: str, responses: dict[str, dict | None], now: datetime) 
     }
 
 
-def fetch_responses(client: NexonClient, name: str) -> dict[str, dict | None]:
-    """Query every board for one character. Secondary boards may fail without killing the run."""
+# Snapshot fields that come from each secondary board
+BOARD_FIELDS = {
+    "world": ("rank_world", "rank_world_change"),
+    "job": ("rank_job", "rank_job_change"),
+    "job_world": ("rank_job_world", "rank_job_world_change"),
+    "weekly": ("exp_week", "rank_week"),
+    "monthly": ("exp_month", "rank_month"),
+    "legion": ("legion_level", "raid_power", "rank_legion"),
+    "achievement": ("achievement_score", "achievement_tier", "rank_achievement"),
+    "fame": ("fame", "rank_fame"),
+}
+
+
+def fetch_responses(client: NexonClient, name: str, failed: list[str] | None = None) -> dict[str, dict | None]:
+    """Query every board for one character. Secondary boards may fail without killing the run: their
+    names are added to `failed`, to tell "no answer" from "not ranked" (None in both cases)."""
     out: dict[str, dict | None] = {"overall": client.overall(name, "legendary")}
     base = out["overall"]
     if base is None:
@@ -103,6 +117,8 @@ def fetch_responses(client: NexonClient, name: str) -> dict[str, dict | None]:
         except NexonError as exc:
             log.warning("  %s: %s", board, exc)
             out[board] = None
+            if failed is not None:
+                failed.append(board)
     return out
 
 
@@ -196,8 +212,21 @@ def share_legion(conn, config: list[dict]) -> int:
 IGNORED_IN_COMPARISON = {"character", "snapshot_date", "fetched_at", "legion_from"}
 
 
-def is_new_data(conn, snap: dict) -> bool:
+def keep_known_values(conn, snap: dict, unknown: set[str]) -> None:
+    """Fields of a board that did not answer: keep what an earlier run of the same day stored."""
+    if not unknown:
+        return
+    row = conn.execute("SELECT * FROM snapshots WHERE character = ? COLLATE NOCASE AND snapshot_date = ?",
+                       (snap["character"], snap["snapshot_date"])).fetchone()
+    for k in unknown if row is not None else ():
+        snap[k] = row[k]
+
+
+def is_new_data(conn, snap: dict, unknown: set[str] = frozenset()) -> bool:
     """Does this snapshot differ from the character's latest stored one (any earlier or same day)?
+
+    `unknown`: fields of boards that did not answer this time. They say nothing about Nexon having
+    refreshed, so they are left out (a failed call must not look like a change and store a "0 EXP" day).
 
     Nexon refreshes its rankings about once a day, at a time that varies. The tracker runs several times
     a day; a run whose data is identical to what is already stored has nothing new to say.
@@ -208,7 +237,7 @@ def is_new_data(conn, snap: dict) -> bool:
         return True
     stored = dict(zip(row.keys(), row))
     for k, v in snap.items():
-        if k in IGNORED_IN_COMPARISON or k not in stored:
+        if k in IGNORED_IN_COMPARISON or k in unknown or k not in stored:
             continue
         if k in LEGION_FIELDS and v is None and stored.get("legion_from"):
             continue                              # Legion shared from another character of the account
@@ -228,28 +257,30 @@ def collect(db_path=db.DEFAULT_DB, config_path=CONFIG) -> list[dict]:
     now = datetime.now(timezone.utc)
     conn = db.connect(db_path)
     results, clients = [], {}
-    fetched: list[tuple[NexonClient, str, dict]] = []
+    fetched: list[tuple[NexonClient, str, dict, set[str]]] = []
 
     for char in load_config(config_path):
         name, region = char["name"], char.get("region", "eu").lower()
         client = clients.setdefault(region, NexonClient(region=region))
         log.info("→ %s (%s)", name, region.upper())
+        failed: list[str] = []
         try:
-            responses = fetch_responses(client, name)
+            responses = fetch_responses(client, name, failed)
             snap = build_snapshot(name, responses, now)
         except NexonError as exc:
             log.error("  ✗ %s", exc)
             continue
-        fetched.append((client, region, snap))
+        fetched.append((client, region, snap, {f for b in failed for f in BOARD_FIELDS[b]}))
         log.info("  ✓ Lv.%s (%s) · %s · %s · rank #%s",
                  snap["level"], "MAX" if snap["exp_pct"] is None else f"{snap['exp_pct']:.2f} %", snap["job"],
                  world_name(snap["world_id"]), snap["rank_overall"])
 
     # One changed character is enough: Nexon refreshed, so store everyone (dormant characters included)
-    fresh = any(is_new_data(conn, snap) for _, _, snap in fetched)
+    fresh = any(is_new_data(conn, snap, unknown) for _, _, snap, unknown in fetched)
     if fetched and not fresh:
         log.info("Nexon rankings unchanged since the last stored snapshot: nothing stored.")
-    for client, region, snap in fetched:
+    for client, region, snap, unknown in fetched:
+        keep_known_values(conn, snap, unknown)
         snap["stored"] = fresh
         results.append(snap)
         if not fresh:

@@ -164,9 +164,10 @@ def rivals(char: dict, hist: pd.DataFrame, peers: pd.DataFrame, n_above: int = 3
     """Closest characters above (to catch) and below (catching up) in the class leaderboard of the
     character's own world (Solis players only for a Solis character).
 
-    From the daily class-peer captures (the region-wide class board around the character, kept to its world): EXP gap at the latest capture, each one's EXP/day over the last
-    <= 7 days, and when the gap closes at those paces. `trail` = the gap on each capture of the last
-    14 days (positive = ahead of you), to see it shrink or grow."""
+    From the daily class-peer captures (the region-wide class board around the character, kept to its
+    world): EXP gap at the latest capture, each one's EXP/day over the last <= 7 days, and when the gap
+    closes at those paces. `trail` = the gap on each capture of the last 14 days (positive = ahead of
+    you), to see it shrink or grow."""
     p = peers[(peers.job == char["job"]) & (peers.region == char["region"])]
     world = char.get("world_id")
     if world is not None and not pd.isna(world):

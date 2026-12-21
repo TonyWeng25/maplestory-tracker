@@ -133,7 +133,8 @@ class NexonClient:
                             self.delay, self._streak = max(self.base_delay, self.delay / 1.5), 0
                         time.sleep(self.delay)
                         return r.json()
-                    last = f"HTTP {r.status_code}: {r.text[:200]}"
+                    # One line: this text ends up in the run log, where a line can be read as a command
+                    last = f"HTTP {r.status_code}: {' '.join(r.text[:200].split())}"
                     if r.status_code not in (403, 429, 500, 502, 503, 504):
                         break                                   # 404 etc.: no point retrying
                 except requests.RequestException as exc:

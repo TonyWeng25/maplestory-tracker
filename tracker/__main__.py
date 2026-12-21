@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -70,7 +71,7 @@ def cmd_peers(a):
 def _gh(kind: str, msg: str) -> None:
     """GitHub Actions annotation (shown on the run page, even to visitors who are not signed in)."""
     if os.environ.get("GITHUB_ACTIONS"):
-        print(f"::{kind}::{msg}", flush=True)
+        print(f"::{kind}::{one_line(msg, 500)}", flush=True)
 
 
 def _summary(lines: list[str]) -> None:
@@ -137,8 +138,25 @@ def cmd_update(a):
     return code
 
 
+def entry_week(text: str | None) -> date:
+    """Thursday of the week named by any of its days (empty = the current week). A week that has not
+    started yet is refused: it can only be a typing mistake."""
+    today = datetime.now(timezone.utc).date()
+    try:
+        week = db.week_start(date.fromisoformat(text) if text else today)
+    except ValueError:
+        raise ValueError(f"'{text}' is not a date (YYYY-MM-DD)") from None
+    if week > today:
+        raise ValueError(f"the week of {week} has not started yet")
+    return week
+
+
 def cmd_weekly(a):
-    week = db.week_start(date.fromisoformat(a.week) if a.week else datetime.now(timezone.utc).date())
+    try:
+        week = entry_week(a.week)
+    except ValueError as exc:
+        logging.error("Not recorded: %s.", exc)
+        return 1
     conn = db.connect(a.db)
     row = conn.execute("SELECT name FROM characters WHERE lower(name)=lower(?)", (a.character,)).fetchone()
     if not row:
@@ -165,6 +183,8 @@ def parse_score(text: str) -> int:
         raw = float(t) * mult
     except ValueError:
         raise ValueError(f"'{text}' is not a score") from None
+    if not math.isfinite(raw):                   # "inf", "nan", "1e400"
+        raise ValueError(f"'{text}' is not a score")
     value = round(raw)
     if abs(raw - value) > 1e-6 or not 0 <= value <= 10_000_000:   # 1.15M -> 1150000, 160.5 -> refused
         raise ValueError(f"'{text}' is not a plausible Culvert score")
@@ -200,8 +220,7 @@ def cmd_issue_entry(a):
     try:
         score = parse_score(f.get("culvert score", ""))
         week = one_line(f.get("week (any day of it)", ""), 10) or None
-        if week:
-            date.fromisoformat(week)
+        start = entry_week(week)
     except ValueError as exc:
         return reply(f"❌ Not recorded: {exc}.", 1)
 
@@ -210,7 +229,6 @@ def cmd_issue_entry(a):
     Args.week = week
     if cmd_weekly(Args) != 0:
         return reply(f"❌ Not recorded: '{Args.character}' is not a tracked character.", 1)
-    start = db.week_start(date.fromisoformat(week) if week else datetime.now(timezone.utc).date())
     return reply(f"✅ Recorded: {Args.character} · Culvert {score:,} · week of {start} (Thursday).", 0)
 
 

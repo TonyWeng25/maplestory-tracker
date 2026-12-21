@@ -196,12 +196,33 @@ class Blocked(NexonError):
 ROSTER_LEVEL = 290       # every character at or above this level is listed weekly (~1 800 in EU, ~180 requests)
 
 
+def _list_world(client: NexonClient, world: int, expected: int) -> dict[str, dict] | None:
+    """Every Lv ROSTER_LEVEL+ character of a world {name: row}, or None if the list cannot be trusted."""
+    def top():
+        return [(r["characterName"], r["level"], r.get("exp")) for r in client.slice("world", 1, id=world)[1]]
+
+    before, rows, start, complete = top(), {}, 1, False
+    # The end is the first lower level; the count is only a safety net against an endless loop
+    while start <= 2 * expected + 500:
+        page = client.slice("world", start, id=world)[1]
+        rows.update({str(r["characterName"]): r for r in page if int(r["level"]) >= ROSTER_LEVEL})
+        if not page or int(page[-1]["level"]) < ROSTER_LEVEL:
+            complete = bool(page)
+            break
+        start += PAGE_SIZE
+    if not complete or top() != before:                 # cut short, or Nexon refreshed the board meanwhile
+        return None
+    return rows
+
+
 def collect_roster(client: NexonClient, conn, day: str | None = None, deadline: float | None = None) -> dict:
     """List every Lv ROSTER_LEVEL+ character of each world of the region, once per GMS week.
 
-    Reads the world leaderboard from the top down to the week's Lv ROSTER_LEVEL+ count (taken from the
-    demographics of the same week, so it runs after them). A world is stored in one go, and only once a
-    week; a pass stopped by the deadline resumes at the next world. Returns {"stored", "done", "left"}."""
+    Reads the world leaderboard from the top down to the first character below ROSTER_LEVEL (it runs after
+    the demographics of the same week, whose count is stored next to the list as a cross-check). A world is
+    stored in one go, only once a week, and only if the list is sound: a truncated answer, or a
+    leaderboard refreshed by Nexon halfway through, would invent departures the week after. Such a list
+    is read again, then left for the next pass. Returns {"stored", "done", "left"}."""
     day = demographics_week(date.fromisoformat(day) if day else datetime.now(timezone.utc).date()).isoformat()
     measured = datetime.now(timezone.utc).date().isoformat()
     done = {r[0] for r in conn.execute("SELECT world_id FROM roster_runs WHERE snapshot_date=? AND region=?",
@@ -217,19 +238,12 @@ def collect_roster(client: NexonClient, conn, day: str | None = None, deadline: 
         if deadline is not None and time.monotonic() > deadline:
             out["left"] += len(worlds) - i
             break
-        expected, rows = int(row[0]), {}
-        board = _Board(client, "world", id=w)
-        start = 1
-        while start <= expected + PAGE_SIZE:            # one slice past the count: the board may have moved
-            page = board.at(start)
-            if not page:
-                break
-            for r in page:
-                if int(r["level"]) >= ROSTER_LEVEL:
-                    rows[str(r["characterName"])] = r
-            if int(page[-1]["level"]) < ROSTER_LEVEL:
-                break
-            start += PAGE_SIZE
+        expected = int(row[0])
+        rows = _list_world(client, w, expected) or _list_world(client, w, expected)     # one second chance
+        if rows is None:
+            log.warning("  roster %s: the leaderboard moved or was cut short, left for the next pass", world_name(w))
+            out["left"] += 1
+            continue
         conn.executemany("INSERT OR REPLACE INTO roster VALUES (?,?,?,?,?,?,?)",
                          [(day, client.region, w, n, r.get("jobName"), int(r["level"]), _total(r)) for n, r in rows.items()])
         conn.execute("INSERT OR REPLACE INTO roster_runs VALUES (?,?,?,?,?,?,?)",

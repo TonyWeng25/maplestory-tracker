@@ -81,7 +81,7 @@ of my class?* and *who plays what at endgame?*
 | `02_class_benchmark.ipynb` | Am I faster than players of my class at my level? | Percentiles, bootstrap CI, Wilcoxon signed-rank test |
 | `03_gms_demographics.ipynb` | Which classes dominate endgame, how deep is each class, Luna vs Solis? | Interpolation search over leaderboards, shares & ranks, chi-square test, week-over-week growth |
 
-Notebooks fall back to a clearly labelled **simulated** database until enough real history exists.
+They run on the tracker's own database, and say so when the history is still too short for solid conclusions.
 
 ## Architecture
 
@@ -265,10 +265,17 @@ automatically when the tracker opens them.
 - **Untrusted input never reaches a shell.** Workflow inputs and issue forms are passed as environment
   variables, never pasted into a script; the tracker keeps them to one short line, checks character names
   (letters and digits, 2–13) and Culvert scores (0 – 10,000,000).
+- **Exact dependency versions** (`requirements.txt`, sub-dependencies included): a workflow never installs a release
+  published the night before. To update them, change the versions, run the tests, and check them with `pip-audit`.
+- **Data integrity**: runs wait in line instead of cancelling each other; a leaderboard that does not answer never
+  overwrites a known value; a weekly list cut short or read while Nexon was refreshing is thrown away and read again.
 - **Culvert issues are processed only when opened by the repository owner**; anyone else's issue is ignored.
 - **Website**: a Content-Security-Policy allows only this site, the chart library, Google Fonts and Nexon's avatar
   host; the chart library is pinned and integrity-checked (SRI); every name shown is HTML-escaped and avatar
   URLs are published only for Nexon hosts.
+- **Everything here is public**: the database holds names, levels and ranks already shown on Nexon's public leaderboards
+  (your characters, their neighbours, the weekly Lv 290+ list) and your Culvert scores. Do not put anything
+  private in the *note* field.
 
 ## License & attribution
 

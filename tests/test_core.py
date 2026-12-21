@@ -4,7 +4,7 @@
 import json
 
 import pytest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from tracker import collector, db, levels
@@ -836,3 +836,92 @@ def test_only_nexon_avatar_urls_are_published():
     for bad in ("javascript:alert(1)", "http://msavatar1.nexon.net/x.png", "https://evil.com/nexon.net/x.png",
                 "https://nexon.net.evil.com/x.png", None, float("nan")):
         assert _safe_img(bad) is None, bad
+
+
+def test_board_without_answer_is_not_a_change(tmp_path, monkeypatch):
+    """A secondary board refused by Nexon must not store a day, nor erase what an earlier run stored."""
+    from datetime import datetime, timezone
+    from tracker import collector
+    cfg = tmp_path / "c.json"
+    cfg.write_text('{"characters": [{"name": "Hero1", "region": "eu"}]}')
+    state = {"exp": 100, "down": False}
+
+    class C:
+        def __init__(self, region="eu"): self.region = region
+        def _row(self, **k):
+            return {"characterName": "Hero1", "level": 285, "exp": state["exp"], "jobName": "Hero", "worldID": 46,
+                    "rank": 50, "gap": 1, "legionLevel": 9000, "raidPower": 1, "starSum": 1, "tierID": 1, **k}
+        def overall(self, name, period="legendary"): return self._row()
+        def job(self, name, job, reboot_index=0):
+            if state["down"]:
+                raise collector.NexonError("HTTP 403")
+            return self._row(rank=7)
+        def world(self, *a): return self._row()
+        legion = achievement = fame = world
+        def slice(self, *a, **k): return 0, []
+
+    monkeypatch.setattr(collector, "NexonClient", C)
+
+    def run(day, hour):
+        class Now(datetime):
+            @classmethod
+            def now(cls, tz=None): return datetime(2026, 12, day, hour, 37, tzinfo=timezone.utc)
+        monkeypatch.setattr(collector, "datetime", Now)
+        return collector.collect(tmp_path / "t.db", cfg)[0]["stored"]
+
+    rows = lambda: [tuple(r) for r in db.connect(tmp_path / "t.db").execute(
+        "SELECT snapshot_date, exp, rank_job, rank_overall FROM snapshots ORDER BY 1")]
+    assert run(8, 14)
+    state["down"] = True
+    assert not run(8, 17) and not run(9, 14)                  # class board refused, nothing else changed
+    assert rows() == [("2026-12-08", 100, 7, 50)]
+    state["exp"] = 200
+    assert run(8, 20)                                         # a real change: stored, the known rank is kept
+    assert rows() == [("2026-12-08", 200, 7, 50)]
+    assert run(9, 17) is False
+    state["exp"] = 300
+    assert run(9, 20) and rows()[1] == ("2026-12-09", 300, None, 50)      # new day: unknown stays unknown
+
+
+def test_roster_refuses_a_list_that_cannot_be_trusted(tmp_path):
+    from tracker import insights
+    conn = db.connect(tmp_path / "t.db")
+    for w in ("Luna", "Solis"):
+        conn.execute("INSERT INTO demographics (snapshot_date, region, scope, key, total, ge_290) "
+                     "VALUES ('2026-12-17', 'eu', 'world', ?, 999, 20)", (w,))
+    conn.commit()
+    # 60 characters at Lv 290 although 20 were counted earlier in the day: all listed, not cut near 20
+    board = _world_rows([(f"P{i}", "Hero", 290, 1000 - i) for i in range(60)] + [("Low", "Hero", 280, 0)])
+    calls = {"n": 0}
+
+    class C:
+        region, calls = "eu", 0
+        mode = "ok"
+        def slice(self, b, start, **kw):
+            calls["n"] += 1
+            if self.mode == "cut" and start >= 21:
+                return 61, []
+            if self.mode == "refresh" and kw["id"] == 46:
+                return 61, [{**r, "exp": r["exp"] + calls["n"]} for r in board[start - 1:start + 9]]
+            return 61, board[start - 1:start + 9]
+
+    c = C()
+    c.mode = "cut"
+    assert insights.collect_roster(c, conn, day="2026-12-17") == {"stored": 0, "done": 0, "left": 2}
+    c.mode = "refresh"                                        # Solis keeps moving, Luna is fine
+    assert insights.collect_roster(c, conn, day="2026-12-17") == {"stored": 1, "done": 0, "left": 1}
+    c.mode = "ok"
+    assert insights.collect_roster(c, conn, day="2026-12-17") == {"stored": 1, "done": 1, "left": 0}
+    assert [tuple(r) for r in conn.execute("SELECT expected, stored FROM roster_runs")] == [(20, 60), (20, 60)]
+
+
+def test_entry_refuses_future_weeks_and_non_finite_scores():
+    from tracker.__main__ import entry_week, parse_score
+    for bad in ("inf", "nan", "1e400", "-inf"):
+        with pytest.raises(ValueError):
+            parse_score(bad)
+    assert entry_week("2026-12-19").isoformat() == "2026-12-17"
+    assert entry_week(None) <= date.today()
+    for bad in ("2099-01-01", "19/12/2026"):
+        with pytest.raises(ValueError):
+            entry_week(bad)
