@@ -20,6 +20,9 @@
     remount: null,          // re-draws the time-series charts of the current view when the range changes
     threshold: [260, 270, 280, 285, 290, 295, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
     recapWeek: /^\d{4}-\d{2}-\d{2}$/.test(params.get("w") || "") ? params.get("w") : null,
+    page: {                 // page open inside each tab that has several (?page=…)
+      characters: params.get("view") !== "insights" ? params.get("page") : null,
+    },
     data: null,
     insights: null,
     charts: [],
@@ -198,12 +201,62 @@
     const u = new URL(location.href);
     u.searchParams.set("view", state.view);
     state.active ? u.searchParams.set("c", state.active) : u.searchParams.delete("c");
+    const pg = PAGES[state.view], cur = pg && pageOf(state.view);
+    cur && cur !== pg[0].id ? u.searchParams.set("page", cur) : u.searchParams.delete("page");
     state.view === "recap" && state.recapWeek ? u.searchParams.set("w", state.recapWeek) : u.searchParams.delete("w");
     history.replaceState(null, "", u);
   }
   document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
     state.view = b.dataset.view; setUrl(); render(); scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
   }));
+
+  // ------------------------------------------------------------------ pages inside a tab
+  const PAGES = {
+    characters: [
+      { id: "overview", label: "Overview" }, { id: "activity", label: "Activity" }, { id: "rankings", label: "Rankings" },
+      { id: "rivals", label: "Rivals" }, { id: "goals", label: "Goals" }, { id: "culvert", label: "Culvert" },
+    ],
+  };
+  /** Page open in a tab (the first one when the URL names none, or an unknown one). */
+  const pageOf = (view) => (PAGES[view].find((p) => p.id === state.page[view]) || PAGES[view][0]).id;
+  /** The pages menu. Real links: they can be opened in a new tab or copied. */
+  function subnav(view, name) {
+    const cur = pageOf(view);
+    return `<nav class="subnav" aria-label="${name}">${PAGES[view].map((p) => {
+      const u = new URL(location.href); u.searchParams.set("view", view); u.searchParams.set("page", p.id);
+      return `<a href="${esc(u.search)}" data-page="${p.id}" class="${p.id === cur ? "on" : ""}" ${p.id === cur ? `aria-current="page"` : ""}>${p.label}</a>`;
+    }).join("")}</nav>`;
+  }
+  /** Marks the open page in the menu, and brings it into view when the menu scrolls sideways (phones). */
+  function markPage(nav, id) {
+    nav.querySelectorAll("[data-page]").forEach((a) => {
+      const on = a.dataset.page === id;
+      a.classList.toggle("on", on);
+      on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+      if (on) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+    });
+  }
+  /** After a page change: if the menu has scrolled away, come back to it (the new page starts there). */
+  function toPageTop(nav) {
+    const bar = document.querySelector(".mini-roster.show");
+    const top = document.querySelector(".topbar").offsetHeight + (bar ? bar.offsetHeight : 0) + 12;
+    const y = nav.getBoundingClientRect().top;
+    if (y < top) scrollTo({ top: Math.max(0, scrollY + y - top) });
+  }
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest(".subnav [data-page]");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;          // new tab / window: a normal link
+    e.preventDefault();
+    if (a.dataset.page === pageOf(state.view)) return;
+    state.page[state.view] = a.dataset.page; setUrl();
+    if (state.view === "characters") {                               // the selector and the menu stay as they are
+      state.keepSelectors = true;
+      try { render(); } finally { state.keepSelectors = false; }
+    }
+    const nav = document.querySelector(".subnav");
+    markPage(nav, a.dataset.page);
+    toPageTop(nav);
+  });
 
   // ------------------------------------------------------------------ Chart.js setup
   if (window.Chart) {
@@ -539,8 +592,14 @@
     const p = Lt.exp_pct ?? 100, region = esc((c.region || "").toUpperCase());
     const span = spanDays(h[0]?.d, h.at(-1)?.d);
 
-    const keep = state.keepSelectors && view.querySelector(".roster");
-    const body = `
+    const keep = state.keepSelectors && view.querySelector(".subnav");
+    const chartBar = `
+      <div class="chart-toolbar section reveal" style="--i:3">
+        <div><span class="eyebrow">Charts</span><span class="range-note" data-range-note></span></div>
+        ${rangeControl(span)}
+      </div>`;
+    const pages = {};
+    pages.overview = () => `
       <div class="grid g-hero">
         <section class="card hero reveal" style="--c:${color};--i:1">
           <div class="hero-stage">${sprite(c)}</div>
@@ -579,11 +638,7 @@
       ${h.length < 2 ? `<div class="notice">Only one snapshot so far (${date(Lt.snapshot_date)}). Charts fill in automatically every day;
         until then the pace is estimated from Nexon's weekly ranking.</div>` : ""}
 
-      <div class="chart-toolbar section reveal" style="--i:3">
-        <div><span class="eyebrow">Charts</span><span class="range-note" data-range-note></span></div>
-        ${rangeControl(span)}
-      </div>
-
+      ${chartBar}
       <div class="grid g-2">
         <section class="card reveal" style="--i:3">
           <h2>Level progression</h2>
@@ -595,62 +650,63 @@
           <div class="legend"><span style="--c:${color}">EXP / day</span><span class="line" style="--c:${css("--maple-2")}">7-day average</span></div>
           <div class="chart"><canvas id="ch-gain"></canvas></div>
         </section>
-      </div>
-
-      ${activityCard(c)}
-
-      ${benchmarkCard(c)}
-
-      ${rivalsCard(c)}
-
-      <section class="card section reveal" style="--i:6">
+      </div>`;
+    pages.activity = () => `
+      ${activityCard(c) || `<div class="notice">The EXP calendar starts with the second daily snapshot.</div>`}
+      <div class="grid section">
+        <section class="card reveal" style="--i:3">
+          <div class="row-actions"><div><h2>History</h2><p class="hint" style="margin:0">${plural(h.length, "snapshot")} since ${date(c.first_seen)}</p></div>
+            <button class="btn" id="csv">Download CSV</button></div>
+          <div class="tbl-wrap tbl-scroll"><table>
+            <thead><tr><th>Date</th><th>Level</th><th>EXP %</th><th>EXP gained</th><th>Overall</th><th>World</th><th>Class</th><th>Class · ${esc(c.world_scope || "world")}</th><th>Legion</th><th>Raid power</th></tr></thead>
+            <tbody>${[...h].reverse().map((r) => `<tr><td>${date(r.d)}</td><td class="num">${r.lvl}</td><td class="num">${r.pct === null ? "—" : nf2.format(r.pct)}</td>
+              <td class="num">${big(r.gained)}</td><td class="num">${int(r.r_overall)}</td><td class="num">${int(r.r_world)}</td>
+              <td class="num">${int(r.r_job)}</td><td class="num">${int(r.r_job_world)}</td><td class="num">${int(r.legion)}</td><td class="num">${big(r.raid)}</td></tr>`).join("")}</tbody>
+          </table></div>
+        </section>
+        <section class="card reveal" style="--i:4">
+          <h2>Level-ups</h2>
+          <p class="hint">First day each level appears in the snapshots</p>
+          ${c.level_ups.length ? `<ul class="timeline">${[...c.level_ups].reverse().map((u, i, arr) => {
+            const prev = arr[i + 1];
+            const days = prev ? Math.round((new Date(u.date) - new Date(prev.date)) / 864e5) : null;
+            return `<li><span><span class="lv">Lv ${u.level}</span>${days !== null ? `<span class="gap">${plural(days, "day")}</span>` : ""}</span><span>${date(u.date)}</span></li>`;
+          }).join("")}</ul>` : `<p class="empty">The first level-up will show up here.</p>`}
+        </section>
+      </div>`;
+    pages.rivals = () => `
+      ${rivalsCard(c) || `<div class="notice">Rivals appear with the next daily snapshot.</div>`}
+      ${benchmarkCard(c)}`;
+    pages.rankings = () => `
+      ${chartBar}
+      <section class="card reveal" style="--i:4">
         <h2>Rankings</h2>
         <p class="hint">Higher is better (separate scales: each leaderboard has its own population) · with the 2 characters ranked just above and below you</p>
         <div class="grid g-2 rankings">
           ${RANKINGS(c).map((r) => rankingBlock(c, r)).join("")}
         </div>
-      </section>
-
-      <div class="grid g-21 section">
-        <section class="card reveal" style="--i:7">
-          <h2>Culvert score</h2>
-          <p class="hint">Weekly (weeks start on Thursday, the GMS reset), entered by hand · shows at least the last 8 weeks</p>
-          ${culvertForm(c)}
-          <div class="chart"><canvas id="ch-culvert"></canvas></div>
-        </section>
-        <section class="card reveal" style="--i:8">
-          <h2>Level-ups</h2>
-          <p class="hint">First day each level appears in the snapshots</p>
-          ${c.level_ups.length ? `<ul class="timeline">${[...c.level_ups].reverse().map((u, i, arr) => {
-            const prev = arr[i + 1];
-            const span = prev ? Math.round((new Date(u.date) - new Date(prev.date)) / 864e5) : null;
-            return `<li><span><span class="lv">Lv ${u.level}</span>${span !== null ? `<span class="gap">${span} days</span>` : ""}</span><span>${date(u.date)}</span></li>`;
-          }).join("")}</ul>` : `<p class="empty">The first level-up will show up here.</p>`}
-        </section>
-      </div>
-
-      ${forecastCard(c)}
-
-      ${goalsCard(c)}
-
-      <section class="card section reveal" style="--i:11">
-        <div class="row-actions"><div><h2>History</h2><p class="hint" style="margin:0">${plural(h.length, "snapshot")} since ${date(c.first_seen)} · all dates, whatever the chart range</p></div>
-          <button class="btn" id="csv">Download CSV</button></div>
-        <div class="tbl-wrap tbl-scroll"><table>
-          <thead><tr><th>Date</th><th>Level</th><th>EXP %</th><th>EXP gained</th><th>Overall</th><th>World</th><th>Class</th><th>Class · ${esc(c.world_scope || "world")}</th><th>Legion</th><th>Raid power</th></tr></thead>
-          <tbody>${[...h].reverse().map((r) => `<tr><td>${date(r.d)}</td><td class="num">${r.lvl}</td><td class="num">${r.pct === null ? "—" : nf2.format(r.pct)}</td>
-            <td class="num">${big(r.gained)}</td><td class="num">${int(r.r_overall)}</td><td class="num">${int(r.r_world)}</td>
-            <td class="num">${int(r.r_job)}</td><td class="num">${int(r.r_job_world)}</td><td class="num">${int(r.legion)}</td><td class="num">${big(r.raid)}</td></tr>`).join("")}</tbody>
-        </table></div>
       </section>`;
-    if (keep) {      // same selector, new character: replace everything below it
-      [...view.children].forEach((el) => { if (!el.matches(".roster-head, .roster")) el.remove(); });
+    pages.goals = () => `
+      ${forecastCard(c)}
+      ${goalsCard(c)}`;
+    pages.culvert = () => `
+      <section class="card section reveal" style="--i:1">
+        <h2>Culvert score</h2>
+        <p class="hint">Weekly (weeks start on Thursday, the GMS reset), entered by hand</p>
+        ${culvertForm(c)}
+        <div class="chart" style="height:320px"><canvas id="ch-culvert"></canvas></div>
+      </section>`;
+    const body = pages[pageOf("characters")]();
+    if (keep) {      // new character or page: the selector and the menu stay, everything below is replaced
+      [...view.children].forEach((el) => { if (!el.matches(".roster-head, .roster, .subnav")) el.remove(); });
       view.insertAdjacentHTML("beforeend", body);
     } else {
-      view.innerHTML = roster(chars) + body;
+      view.innerHTML = roster(chars) + subnav("characters", "Character pages") + body;
       bindRoster(view);
+      markPage(view.querySelector(".subnav"), pageOf("characters"));
     }
-    document.getElementById("csv").addEventListener("click", () => downloadCsv(c));
+    miniRoster().classList.toggle("no-range", !view.querySelector("[data-range]"));   // pages without daily charts
+    document.getElementById("csv")?.addEventListener("click", () => downloadCsv(c));
     state.remount = () => { state.remounting = true; mountCharacterCharts(c, color); state.remounting = false; };
     mountCharacterCharts(c, color);
     mountBenchmark(c, color);
@@ -693,9 +749,8 @@
           return o;
         })() }, { timed: true, empty: emptyRange }));
 
-    // Weekly score: a short range would leave one or two bars, so the window never shows fewer than 8 weeks
-    const ww = windowOf(all[0]?.d, all.at(-1)?.d, state.range && Math.max(state.range, 56));
-    const wk = (c.weekly || []).filter((x) => x.culvert !== null && (!ww || !state.range || addDays(x.week_start, 6) >= ww.from));
+    // One bar a week: every week entered (a year at most), whatever the range of the daily charts
+    const wk = (c.weekly || []).filter((x) => x.culvert !== null).slice(-52);
     mount("ch-culvert", { type: "bar", data: { datasets: [{
       label: "Culvert", data: wk.map((x) => ({ x: x.week_start, y: x.culvert })),
       ...barStyle(color), maxBarThickness: 28 }] },
@@ -704,8 +759,7 @@
         Object.assign(o.scales.x.time, { unit: "week", isoWeekday: 4 }); /* weeks start on Thursday (GMS reset) */ o.scales.x.offset = true;
         o.plugins.tooltip.callbacks.title = (it) => "Week of " + date(it[0].raw.x);
         return o;
-      })() }, { timed: true, empty: (c.weekly || []).some((x) => x.culvert !== null)
-        ? "No Culvert score in this date range." : "No Culvert score yet — enter it weekly." });
+      })() }, { empty: "No Culvert score yet — enter it weekly." });
   }
 
   // ------------------------------------------------------------------ rivals (class leaderboard)
@@ -815,10 +869,12 @@
     const fit = Math.max(8, Math.floor((wrap.clientWidth - 36) / (parseFloat(cs.getPropertyValue("--cell")) + parseFloat(cs.columnGap))));
     const WEEKS_SHOWN = Math.min(fit, Math.max(WEEKS_MIN, Math.min(WEEKS_MAX, Math.ceil(spanDays(gmsWeek(new Date(first + "T12:00:00Z")), lastWeek) / 7) + 4)));
     const firstWeek = addDays(lastWeek, -7 * (WEEKS_SHOWN - 1));
+    // A month is named on its first column, unless the next month starts right after (the names would overlap)
+    const monthAt = (w) => addDays(firstWeek, 7 * w).slice(0, 7);
     let cols = "", months = "", prevMonth = "";
     for (let w = 0; w < WEEKS_SHOWN; w++) {
       const ws = addDays(firstWeek, 7 * w), m = ws.slice(0, 7);
-      months += `<span style="grid-column:${w + 2}">${m !== prevMonth && w < WEEKS_SHOWN - 1 ? dfMonth.format(new Date(ws + "T00:00:00Z")) : ""}</span>`;
+      months += `<span style="grid-column:${w + 2}">${m !== prevMonth && w < WEEKS_SHOWN - 1 && monthAt(w + 1) === m ? dfMonth.format(new Date(ws + "T00:00:00Z")) : ""}</span>`;
       prevMonth = m;
       for (let k = 0; k < 7; k++) {
         const d = addDays(ws, k), g = gains.get(d), on = d >= first && d <= last;

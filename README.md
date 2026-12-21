@@ -40,20 +40,22 @@ of my class?* and *who plays what at endgame?*
 ## Dashboard
 
 - **Characters** — compact selector (can be **pinned** so it follows you down the page; its **+** card opens
-  the *Add a character* form on GitHub; **Reorder** changes the order of the characters, kept by your browser), level & EXP bar,
-  progress and ranking tiles, level / EXP-per-day charts, class benchmark, the 4 rankings with your
-  neighbours, Culvert, **editable goals** (change the goal level, the daily EXP, the time or the date
-  and the others are recomputed; several projections side by side, saved in your browser), level-ups, history.
-  - **Level forecast** — the road to each milestone with a band: earliest date at your fastest 7-day pace, latest at
-    your slowest one (last 30 days), expected at your usual pace. The same range is shown next to the ETA and in the goals.
-  - **EXP calendar** — GitHub-style grid, one column per GMS week (Thursday → Wednesday), colours scaled on your own
-    days, level-ups ringed; active days, current and longest streak, best day.
+  the *Add a character* form on GitHub; **Reorder** changes the order of the characters, kept by your browser), then
+  a menu of six pages. The page stays open when you switch character, and each one has its own link (`&page=rivals`).
+  - **Overview** — level & EXP bar, progress and ranking tiles, level and EXP-per-day charts.
+  - **Activity** — EXP calendar (GitHub-style grid, one column per GMS week, colours scaled on your own days, level-ups
+    ringed; active days, streaks, best day), full history with CSV download, level-ups.
+  - **Rankings** — the 4 leaderboards over time, with your neighbours.
   - **Rivals** — the 3 characters just above you in your class ranking **of your own world** (Solis players only for a
-    Solis character, with their Solis class rank) and the 2 just below: EXP gap, their pace,
-    when you pass them (or they pass you) at the current paces, and the gap over the last 2 weeks.
-- **Date range** — one control above the charts (**7D** by default · 14D · 30D · 3M · 6M · 1Y · All) sets every chart of
+    Solis character, with their Solis class rank) and the 2 just below: EXP gap, their pace, when you pass them
+    (or they pass you), the gap over the last 2 weeks; and the class benchmark.
+  - **Goals** — level forecast with a band (earliest date at your fastest 7-day pace, latest at your slowest one over the
+    last 30 days, expected at your usual pace) and **editable goals** (change the goal level, the daily EXP, the time
+    or the date and the others are recomputed; saved in your browser).
+  - **Culvert** — entry form and weekly scores.
+- **Date range** — one control above the charts (**7D** by default · 14D · 30D · 3M · 6M · 1Y · All) sets the daily charts of
   the page at once; it is mirrored in the pinned bar and remembered by your browser. Options longer than the
-  history so far are dimmed (they show the same as *All*). The weekly Culvert chart always shows at least 8 weeks.
+  history so far are dimmed (they show the same as *All*). The weekly Culvert chart always shows every week entered.
 - **Compare** — EXP per day of every character on one chart, each one's share of the period's EXP (doughnut),
   Culvert per week side by side (grouped bars) and a summary table; the period selector can be **pinned**.
 - **Recap** — the GMS week (Thursday → Wednesday) in one page, opening on the **week in progress**: EXP of the
