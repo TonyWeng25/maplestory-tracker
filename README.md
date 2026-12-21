@@ -63,7 +63,7 @@ of my class?* and *who plays what at endgame?*
   highlights; ‹ › to browse past weeks. A week in progress is compared with the same days of the previous week,
   and only when those days were all tracked.
 - **GMS Insights** — endgame population per class and world (Lv 260+ to 300), with a level selector that can be
-  **pinned**, and the change since the previous week (▲ ▼) on every count, plus the classes that moved most.
+  **pinned**, on four pages: *Overview* (key figures, worlds, your characters), *Classes*, *Trends* and *Departures*. The change since the previous week (▲ ▼) is shown on every count, with the classes that moved most.
   The change is a *net* one: characters who reached the level minus characters who left the leaderboards
   (deleted or banned), so a small drop is real, not a bug. A level bracket added mid-week is filled in
   without recounting the levels already measured that week (one week = one day of measurement).

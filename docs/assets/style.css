@@ -676,3 +676,4 @@ tbody tr:hover { background: var(--surface-2); }
 @media (max-width: 560px) { .subnav { gap: 0; } .subnav a { padding: 9px 11px 11px; font-size: 13.5px; } }
 .mini-roster.no-range .range { display: none; }
 .mini-roster.no-range .pin-btn { margin-left: auto; }
+.seg[hidden] { display: none; }

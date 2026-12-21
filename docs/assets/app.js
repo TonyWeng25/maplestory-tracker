@@ -22,6 +22,7 @@
     recapWeek: /^\d{4}-\d{2}-\d{2}$/.test(params.get("w") || "") ? params.get("w") : null,
     page: {                 // page open inside each tab that has several (?page=…)
       characters: params.get("view") !== "insights" ? params.get("page") : null,
+      insights: params.get("view") === "insights" ? params.get("page") : null,
     },
     data: null,
     insights: null,
@@ -216,6 +217,10 @@
       { id: "overview", label: "Overview" }, { id: "activity", label: "Activity" }, { id: "rankings", label: "Rankings" },
       { id: "rivals", label: "Rivals" }, { id: "goals", label: "Goals" }, { id: "culvert", label: "Culvert" },
     ],
+    insights: [
+      { id: "overview", label: "Overview" }, { id: "classes", label: "Classes" }, { id: "trends", label: "Trends" },
+      { id: "departures", label: "Departures" },
+    ],
   };
   /** Page open in a tab (the first one when the URL names none, or an unknown one). */
   const pageOf = (view) => (PAGES[view].find((p) => p.id === state.page[view]) || PAGES[view][0]).id;
@@ -252,7 +257,7 @@
     if (state.view === "characters") {                               // the selector and the menu stay as they are
       state.keepSelectors = true;
       try { render(); } finally { state.keepSelectors = false; }
-    }
+    } else state.showPage?.();                                       // GMS Insights: only the page body changes
     const nav = document.querySelector(".subnav");
     markPage(nav, a.dataset.page);
     toPageTop(nav);
@@ -374,6 +379,7 @@
     state.charts.forEach((c) => c.destroy());
     state.charts = [];
     state.remount = null;
+    state.showPage = null;
     document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
     const view = document.getElementById("view");
     const d = state.data;
@@ -1650,51 +1656,53 @@
           const top = j && j.ge_260 && c.latest.level >= 260 ? c.latest.rank_job / j.ge_260 * 100 : null;
           return `<tr><td><i class="sw" style="background:${colorOf(c._i)}"></i>${esc(c.name)}</td><td class="num">#${int(c.latest.rank_job)}</td>
             <td class="num">${top !== null ? pct(top) : "—"}</td><td class="num">${pop ? ordinal(pop) + " / " + m.jobs.length : "—"}</td></tr>`;
-        }).join("")}</tbody></table></div>` : `<p class="empty">Switch to Live data to see your characters here.</p>`);
+        }).join("")}</tbody></table></div>` : `<p class="empty">Your characters appear here after their first daily snapshot.</p>`);
     const notice = (T) => `<section class="card reveal"><h2 style="font-size:24px">Who plays what at endgame?</h2>
       <p class="empty">Lv ${lab(T)} is not counted in this snapshot yet: it was added after it was taken. The next weekly run fills it in.</p></section>`;
 
-    const layout = (m) => `
+    /** One layout per page of the tab; the level selector above drives them all but Departures. */
+    const layouts = {};
+    layouts.overview = (m) => `
       <section class="card reveal">
-        <div class="card-head">
-          <div><h2 style="font-size:24px">Who plays what at endgame?</h2>
-            <p class="hint">Characters per class reaching a level, from the official class leaderboards (counted every Thursday by a search that starts from the previous week's counts).</p>
-            ${R.complete === false ? `<p class="hint" style="color:var(--bad)">Partial snapshot: some classes are still missing. The weekly job completes it in catch-up passes (Thursday and Friday), or run the workflow by hand.</p>` : ""}
-            ${R.prev_date ? `<p class="hint">▲ ▼ = net change ${prevNote}: characters who reached the level, minus characters who left the leaderboards (deleted or banned). Small drops are possible.</p>` : ""}</div>
-        </div>
+        <h2 style="font-size:24px">Who plays what at endgame?</h2>
+        <p class="hint">Characters per class reaching a level, from the official class leaderboards (counted every Thursday).</p>
+        ${R.complete === false ? `<p class="hint" style="color:var(--bad)">Partial snapshot: some classes are still missing. The weekly job completes it in catch-up passes (Thursday and Friday), or run the workflow by hand.</p>` : ""}
+        ${R.prev_date ? `<p class="hint">▲ ▼ = net change ${prevNote}: characters who reached the level, minus characters who left the leaderboards (deleted or banned). Small drops are possible.</p>` : ""}
       </section>
       <div class="kpis section">${kpis(m, true).map((h, i) => `<section class="card kpi reveal" style="--i:${i + 1}" data-kpi="${i}">${h}</section>`).join("")}</div>
-      <div class="grid g-21 section">
+      <div class="grid g-2 section" style="align-items:start">
         <section class="card reveal" style="--i:5">
+          <h2>Worlds</h2>
+          <p class="hint">Share of each world's characters reaching each level</p>
+          ${R.worlds.length ? `<div class="tbl-wrap"><table class="worlds">
+            <thead><tr><th>Level</th>${R.worlds.map((w) => `<th>${esc(w.key)}</th>`).join("")}</tr></thead>
+            <tbody><tr><td>Ranked</td>${R.worlds.map((w) => `<td class="num">${int(w.total)}</td>`).join("")}</tr>
+              ${ths.map((t) => `<tr class="${t === m.T ? "on" : ""}" data-t="${t}"><td>Lv ${lab(t)}</td>${R.worlds.map((w) => `<td class="num">${int(w["ge_" + t])}
+                <small>${share(w["ge_" + t], w.total)} ${chg(w["ge_" + t], w.prev?.["ge_" + t])}</small></td>`).join("")}</tr>`).join("")}</tbody>
+          </table></div>` : `<p class="empty">Worlds are counted after the classes: not done yet this week.</p>`}
+        </section>
+        <section class="card reveal" style="--i:6">
+          <h2>Your characters in their class</h2>
+          <p class="hint">Position among the class's Lv 260+ population</p>
+          <div data-ins="yours">${yoursHtml(m)}</div>
+        </section>
+      </div>`;
+    layouts.classes = (m) => `
+      <div class="grid g-21">
+        <section class="card reveal" style="--i:1">
           <h2 data-ins="jobs-title">Characters per class · Lv ${lab(m.T)}</h2>
           <div class="legend" style="margin-top:8px"><span style="--c:${css("--maple-1")}">your classes</span><span style="--c:${rgba("#8b6cff", .55)}">other classes</span></div>
           <div class="chart tall" style="height:${Math.max(420, m.jobs.length * 19)}px"><canvas id="ins-jobs"></canvas></div>
         </section>
-        <div class="grid" style="align-content:start">
-          <section class="card reveal" style="--i:6">
-            <h2>Worlds</h2>
-            <p class="hint">Share of each world's characters reaching each level</p>
-            ${R.worlds.length ? `<div class="tbl-wrap"><table class="worlds">
-              <thead><tr><th>Level</th>${R.worlds.map((w) => `<th>${esc(w.key)}</th>`).join("")}</tr></thead>
-              <tbody><tr><td>Ranked</td>${R.worlds.map((w) => `<td class="num">${int(w.total)}</td>`).join("")}</tr>
-                ${ths.map((t) => `<tr class="${t === m.T ? "on" : ""}" data-t="${t}"><td>Lv ${lab(t)}</td>${R.worlds.map((w) => `<td class="num">${int(w["ge_" + t])}
-                  <small>${share(w["ge_" + t], w.total)} ${chg(w["ge_" + t], w.prev?.["ge_" + t])}</small></td>`).join("")}</tr>`).join("")}</tbody>
-            </table></div>` : `<p class="empty">Worlds are counted after the classes: not done yet this week.</p>`}
-          </section>
-          <section class="card reveal" style="--i:7" data-ins="movers" ${m.movers.length ? "" : "hidden"}>${moversHtml(m)}</section>
-          <section class="card reveal" style="--i:7">
-            <h2>Your characters in their class</h2>
-            <p class="hint">Position among the class's Lv 260+ population</p>
-            <div data-ins="yours">${yoursHtml(m)}</div>
-          </section>
-          <section class="card reveal" style="--i:8">
-            <h2 data-ins="trend-title">Trend · Lv ${lab(m.T)}</h2>
-            <p class="hint">Weekly snapshots (all classes)</p>
-            <div class="chart" style="height:200px"><canvas id="ins-trend"></canvas></div>
-          </section>
-        </div>
-      </div>
-      <section class="card section reveal class-trend" style="--i:9">
+        <section class="card reveal" style="--i:2" data-ins="movers" ${m.movers.length ? "" : "hidden"}>${moversHtml(m)}</section>
+      </div>`;
+    layouts.trends = (m) => `
+      <section class="card reveal" style="--i:1">
+        <h2 data-ins="trend-title">All classes · Lv ${lab(m.T)}</h2>
+        <p class="hint">Characters at this level, weekly snapshots</p>
+        <div class="chart" style="height:220px"><canvas id="ins-trend"></canvas></div>
+      </section>
+      <section class="card section reveal class-trend" style="--i:3">
         <div class="card-head"><div><div class="eyebrow">Over time</div><h2 data-ins="ct-title">Class trends · Lv ${lab(m.T)}</h2>
           <p class="hint">Weekly snapshots · the most played classes at this level, plus yours (★, thicker) · click a name to hide it</p></div>
           <div class="seg ct-mode" role="group" aria-label="Measure">
@@ -1704,8 +1712,8 @@
           <div><div class="ct-legend" data-ct-legend></div><div class="chart" style="height:340px"><canvas id="ins-classtrend"></canvas></div></div>
           <div data-ct-side></div>
         </div>
-      </section>
-      ${churnCard()}`;
+      </section>`;
+    layouts.departures = () => churnCard() || `<div class="notice">No list of high-level characters stored yet.</div>`;
 
     const barColors = (m) => m.jobs.map((j) => (tracked.has(j.key) ? css("--maple-1") : rgba("#8b6cff", .55)));
 
@@ -1831,6 +1839,7 @@
         { empty: "The trend appears once two complete weekly snapshots are stored." });
     }
     const trendPoints = (m) => (R.history || []).map((r) => ({ x: r.d, y: r[m.key] }));
+    /** Charts of the open page (a chart whose canvas is on another page is skipped). */
     function draw() {
       const m0 = S.m;
       mount("ins-jobs", { type: "bar", data: { labels: m0.jobs.map((j) => j.key), datasets: [{
@@ -1859,7 +1868,7 @@
       drawClassTrend();
       drawChurn();
       const card = view.querySelector(".class-trend");
-      card.addEventListener("click", (e) => {
+      card?.addEventListener("click", (e) => {
         const mode = e.target.closest("[data-ct]"), key = e.target.closest("[data-ct-key]");
         if (mode && mode.dataset.ct !== S.ct) {
           S.ct = mode.dataset.ct;
@@ -1873,12 +1882,14 @@
       });
     }
     function showBody(T) {
-      const body = view.querySelector("[data-ins-body]");
+      const body = view.querySelector("[data-ins-body]"), page = pageOf("insights");
       state.charts.splice(0).forEach((c) => c.destroy());
+      view.querySelector(".th-seg").hidden = page === "departures";      // one fixed level there
       const first = S.mode === null;
-      if (counted(T)) { body.innerHTML = layout(S.m); draw(); if (!first) countUp(body); S.mode = "full"; }
+      if (page === "departures" || counted(T)) { body.innerHTML = layouts[page](S.m); draw(); if (!first) countUp(body); S.mode = "full"; }
       else { body.innerHTML = notice(T); S.mode = "notice"; }
     }
+    state.showPage = () => showBody(S.m.T);
     /** Level change: new figures and chart data in place (the charts animate to the new values). */
     function update(T) {
       S.m = model(T);
@@ -1888,13 +1899,13 @@
       });
       if (!counted(T) || S.mode !== "full") { showBody(T); return; }
       const m = S.m;
-      kpis(m).forEach((h, i) => { view.querySelector(`[data-kpi="${i}"]`).innerHTML = h; });
-      view.querySelector('[data-ins="jobs-title"]').textContent = `Characters per class · Lv ${lab(T)}`;
-      view.querySelector('[data-ins="trend-title"]').textContent = `Trend · Lv ${lab(T)}`;
+      const part = (q, fill) => { const el = view.querySelector(q); if (el) fill(el); };     // parts of the other pages are not there
+      kpis(m).forEach((h, i) => part(`[data-kpi="${i}"]`, (el) => { el.innerHTML = h; }));
+      part('[data-ins="jobs-title"]', (el) => { el.textContent = `Characters per class · Lv ${lab(T)}`; });
+      part('[data-ins="trend-title"]', (el) => { el.textContent = `All classes · Lv ${lab(T)}`; });
       view.querySelectorAll("table.worlds tr[data-t]").forEach((tr) => tr.classList.toggle("on", Number(tr.dataset.t) === T));
-      const mv = view.querySelector('[data-ins="movers"]');
-      mv.innerHTML = moversHtml(m); mv.hidden = !m.movers.length;
-      view.querySelector('[data-ins="yours"]').innerHTML = yoursHtml(m);
+      part('[data-ins="movers"]', (el) => { el.innerHTML = moversHtml(m); el.hidden = !m.movers.length; });
+      part('[data-ins="yours"]', (el) => { el.innerHTML = yoursHtml(m); });
       const jobsChart = Chart.getChart(document.getElementById("ins-jobs"));
       if (jobsChart) {
         jobsChart.data.labels = m.jobs.map((j) => j.key);
@@ -1906,13 +1917,15 @@
       drawClassTrend();
     }
 
-    view.innerHTML = `<div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">
-        <div><span class="eyebrow">Level</span><span class="range-note">GMS ${region} · snapshot of ${date(R.date)}</span></div>
+    view.innerHTML = `${subnav("insights", "GMS Insights pages")}
+      <div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">
+        <div><span class="eyebrow">GMS Insights</span><span class="range-note">${region} · week of ${date(R.date)}</span></div>
         <div class="toolbar-right"><div class="seg th-seg" role="group" aria-label="Level threshold">${ths.map((t) =>
           `<button data-th="${t}" class="${t === S.m.T ? "on" : ""}" aria-pressed="${t === S.m.T}">${lab(t)}</button>`).join("")}</div>
           ${toolbarPin("level")}</div></div>
       <div data-ins-body></div>`;
     showBody(S.m.T);
+    markPage(view.querySelector(".subnav"), pageOf("insights"));
     view.querySelectorAll("[data-th]").forEach((b) => b.addEventListener("click", () => {
       const T = Number(b.dataset.th);
       if (T === S.m.T) return;
