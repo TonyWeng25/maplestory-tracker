@@ -1048,3 +1048,34 @@ def test_discord_webhook_is_never_leaked(caplog):
     assert waits == [2, 1.5] and "abc-DEF" not in caplog.text and "ConnectionError" in caplog.text
     assert s.sent[0]["json"]["allowed_mentions"] == {"parse": []} and s.sent[0]["allow_redirects"] is False
     assert notify.md("a*b_c@everyone [x](y)") == r"a\*b\_c\@everyone \[x\]\(y\)"
+
+
+def test_health_report(tmp_path):
+    from tracker import health
+    p = _alert_db(tmp_path / "t.db")
+    now = datetime(2026, 12, 23, 18, 0, tzinfo=timezone.utc)
+    by = lambda h: {c["title"]: c for c in h["checks"]}
+    conn = db.connect(p)
+    conn.execute("UPDATE snapshots SET legion_level = 9000 WHERE snapshot_date >= '2026-12-11'")
+    conn.execute("UPDATE snapshots SET rank_overall = 1, rank_world = 1")
+    conn.commit()
+    h = health.build(p, ["Hero1"], now=now)
+    c = by(h)
+    assert c["No missing day"]["status"] == "ok" and "15 of 15" in c["No missing day"]["text"]
+    assert c["Complete snapshots"]["status"] == "ok"             # Legion: not collected before 11 December
+    assert c["Weekly demographics"]["status"] == "bad"           # Wednesday, nothing for the week
+    assert c["Culvert scores"]["status"] == "ok"                 # the week in progress is not late
+    conn.execute("DELETE FROM snapshots WHERE snapshot_date = '2026-12-15'")
+    conn.execute("UPDATE snapshots SET rank_job = NULL WHERE snapshot_date = '2026-12-12'")
+    conn.execute("DELETE FROM weekly_manual WHERE week_start = '2026-12-17'")
+    conn.execute("UPDATE snapshots SET total_exp = 5 WHERE snapshot_date = '2026-12-13'")
+    conn.commit()
+    h = health.build(p, ["Hero1"], now=now + timedelta(days=1))
+    c = by(h)
+    assert "1 missing" in c["No missing day"]["text"] and c["No missing day"]["status"] == "warn"
+    assert {x["d"]: x["s"] for x in h["coverage"][0]["days"] if x["s"] != "ok"} == {"2026-12-15": "missing", "2026-12-12": "partial"}
+    assert c["Consistent values"]["status"] == "bad" and "1 EXP drop" in c["Consistent values"]["text"]
+    assert c["Culvert scores"]["status"] == "info" and c["Culvert scores"]["text"] == "not entered: Hero1 (17 Dec)"
+    assert c["Weekly demographics"]["status"] == "wait"          # Thursday: still being counted
+    assert by(health.build(p, ["Hero1"], no_culvert={"hero1"}, now=now + timedelta(days=1)))["Culvert scores"]["status"] == "ok"
+    assert health.build(tmp_path / "empty.db") is None

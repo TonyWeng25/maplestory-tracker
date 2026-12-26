@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import db, levels
+from . import db, health, levels
 from .collector import CONFIG, CULVERT_IGNORE, load_config, load_culvert_ignore
 from .nexon import world_name, world_scope_label
 
@@ -304,6 +304,7 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, ignore_path=CULVE
                 rivals({"name": ch["name"], "job": ch["job"], "region": ch["region"], "world_id": ch.get("world_id")}, hist, f["peers"]),
                 default=_clean)),
         })
+    out["health"] = health.build(db_path, [c["name"] for c in cfg.values()] or None, no_culvert)
     # Config order first (main character on the left), then anything else alphabetically
     order = {n: i for i, n in enumerate(cfg)}
     out["characters"].sort(key=lambda c: (order.get(c["name"].lower(), len(order)), c["name"].lower()))

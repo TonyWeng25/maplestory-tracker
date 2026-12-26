@@ -62,6 +62,9 @@ of my class?* and *who plays what at endgame?*
   account and of each character, EXP per day, level-ups, Culvert, active days, class rank moves and automatic
   highlights; ‹ › to browse past weeks. A week in progress is compared with the same days of the previous week,
   and only when those days were all tracked.
+- **Data health** — opened by the coloured dot next to the update time: seven checks (late or missing snapshots, missing values,
+  class neighbours, weekly counts, impossible values, Culvert weeks not entered), a coverage grid per character, the time at
+  which Nexon's new data shows up, and the size of the database.
 - **Demographics** — endgame population per class and world (Lv 260+ to 300), with a level selector that can be
   **pinned**, on four pages: *Overview* (key figures, worlds, your characters), *Classes*, *Trends* and *Departures*. The change since the previous week (▲ ▼) is shown on every count, with the classes that moved most.
   The change is a *net* one: characters who reached the level minus characters who left the leaderboards
@@ -106,6 +109,8 @@ maplestory-tracker/
 │   ├── collector.py            9 boards + leaderboard neighbours → 1 snapshot / character / day
 │   ├── insights.py             class peers + GMS demographics (interpolation search)
 │   ├── db.py                   SQLite schema, migrations, analysis views
+│   ├── health.py               data health report
+│   ├── notify.py               Discord alerts
 │   ├── levels.py               EXP table 1→300, %, projections
 │   └── export.py               dashboard JSON, Excel, CSV
 ├── data/                       database + exports (committed by the bot)

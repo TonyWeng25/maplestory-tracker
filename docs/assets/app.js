@@ -194,8 +194,12 @@
     const gen = state.data.generated_at ? new Date(state.data.generated_at) : null;
     const region = (state.data.characters[0]?.region || "eu").toUpperCase();
     document.getElementById("updated").textContent = gen
-      ? `GMS ${region} · updated ${dfLong.format(gen)}, ${gen.toLocaleTimeString(L, { hour: "2-digit", minute: "2-digit" })}`
+      ? `GMS ${region} · updated ${dfShort.format(gen)}, ${gen.toLocaleTimeString(L, { hour: "2-digit", minute: "2-digit" })}`
       : "No data yet";
+    const worst = healthChecks()?.reduce((w, k) => (RANK[k.status] > RANK[w] ? k.status : w), "ok");
+    const dot = document.getElementById("health-dot");
+    dot.className = "dot " + (worst || "");
+    dot.closest("button").title = "Data health: " + ({ ok: "all good", wait: "all good", warn: "something to look at", bad: "a problem" }[worst] || "unknown");
     render();
   }
   function setUrl() {
@@ -393,10 +397,71 @@
         Run the <b>Daily snapshot</b> workflow, then reload.</div>`;
     } else if (state.view === "compare") renderCompare(view);
     else if (state.view === "recap") renderRecap(view);
+    else if (state.view === "health") renderHealth(view);
     else renderCharacter(view, d.characters.find((c) => c.name === state.active));
     countUp(view);
     requestAnimationFrame(() => view.querySelectorAll(".xp > i[data-w]").forEach((el) => (el.style.width = el.dataset.w + "%")));
     view.querySelectorAll(".gauge .fill[data-off]").forEach((el) => requestAnimationFrame(() => (el.style.strokeDashoffset = el.dataset.off)));
+  }
+
+  // ------------------------------------------------------------------ data health
+  const RANK = { ok: 0, wait: 0, info: 0, warn: 1, bad: 2 };
+  /** The server's checks, plus the one only the visitor's clock can tell: is the last snapshot recent? */
+  function healthChecks() {
+    const H = state.data?.health;
+    if (!H) return null;
+    // Yesterday's snapshot is normal until the evening run; two days without any is not
+    const late = spanDays(H.last, new Date().toISOString().slice(0, 10)) - 1;
+    return [{ status: late <= 1 ? "ok" : late === 2 ? "warn" : "bad", title: "Up to date",
+      text: `last snapshot: ${date(H.last)}${late > 1 ? ` (${plural(late, "day")} ago)` : ""}` }, ...H.checks];
+  }
+  const hhmm = (h) => `${String(Math.floor(h) % 24).padStart(2, "0")}:${String(Math.round(h % 1 * 60) % 60).padStart(2, "0")}`;
+
+  function renderHealth(view) {
+    const H = state.data.health, checks = healthChecks();
+    if (!H) { view.innerHTML = `<div class="notice">The health report appears with the next daily snapshot.</div>`; return; }
+    const ICON = { ok: "✓", wait: "…", info: "i", warn: "!", bad: "✕" }, WORD = { ok: "OK", wait: "In progress", info: "Note", warn: "To check", bad: "Problem" };
+    const worst = checks.reduce((w, k) => (RANK[k.status] > RANK[w] ? k.status : w), "ok");
+    const shown = 60, days = [...new Set(H.coverage.flatMap((c) => c.days.map((x) => x.d)))].sort().slice(-shown);
+    // Time of the run that stored the day's values; after midnight UTC it still belongs to the day before
+    const seen = H.refresh.map((r) => ({ x: r.d, y: (new Date(r.at) - new Date(r.d + "T00:00:00Z")) / 36e5 }));
+    const hours = seen.slice(-14).map((p) => p.y).sort((a, b) => a - b), med = hours[Math.floor(hours.length / 2)];
+    const names = state.data.characters.map((c) => c.name), order = (c) => names.indexOf(c.name);
+    view.innerHTML = `
+      <section class="card section reveal">
+        <div class="card-head"><div><div class="eyebrow">Data health</div>
+          <h2>${{ ok: "Everything is recorded as expected", warn: "Working, with something to look at", bad: "Something needs fixing" }[worst]}</h2>
+          <p class="hint">Checked at each snapshot, from the content of the database</p></div>
+          <span class="hs ${worst}">${WORD[worst]}</span></div>
+        <ul class="checks">${checks.map((k) => `<li class="${k.status}"><span class="hs-i" aria-hidden="true">${ICON[k.status]}</span>
+          <div><b>${esc(k.title)}</b> <small class="sr">${WORD[k.status]}</small><p>${esc(k.text)}</p></div></li>`).join("")}</ul>
+      </section>
+      <section class="card section reveal" style="--i:1">
+        <h2>Snapshot coverage</h2><p class="hint">One square per day, ${days.length === shown ? `last ${shown} days` : `since ${dshort(days[0])}`}</p>
+        <div class="cov">${H.coverage.sort((a, b) => order(a) - order(b)).map((c) => { const by = new Map(c.days.map((x) => [x.d, x]));
+          const n = c.days.filter((x) => x.s !== "missing").length;
+          return `<b>${esc(c.name)}</b><span class="num">${nf1.format(n / c.days.length * 100)}%</span><div class="cov-days">${days.map((d) => { const x = by.get(d);
+            return `<i class="${x ? x.s : "none"}" title="${date(d)}: ${!x ? "not tracked yet" : x.s === "ok" ? "complete" : x.s === "missing" ? "no snapshot" : "missing " + esc(x.lost.join(", "))}"></i>`; }).join("")}</div>`; }).join("")}</div>
+        <div class="act-legend cov-legend"><i class="ok"></i> complete <i class="partial"></i> a value is missing <i class="missing"></i> no snapshot</div>
+      </section>
+      <div class="grid g-21 section">
+        <section class="card reveal" style="--i:2"><h2>When Nexon's new data arrives</h2>
+          <p class="hint">Time (UTC) of the run that stored the day's values${seen.length > 2 ? ` · usually around ${hhmm(med)}` : ""}. The tracker checks every 3 hours.</p>
+          <div class="chart" style="height:260px"><canvas id="h-refresh"></canvas></div></section>
+        <section class="card reveal" style="--i:3"><h2>Database</h2><p class="hint">SQLite file: ${nf1.format(H.size / 1048576)} MB</p>
+          <div class="tbl-wrap"><table><thead><tr><th>Content</th><th>Rows</th><th>Latest</th></tr></thead>
+            <tbody>${H.tables.map((t) => `<tr><td>${esc(t.label)}</td><td class="num">${int(t.rows)}</td><td class="num">${t.last ? dshort(t.last) : "—"}</td></tr>`).join("")}</tbody></table></div></section>
+      </div>
+      <section class="card section reveal" style="--i:4"><h2>Weekly collections</h2>
+        <p class="hint">Counted on Thursdays, in several passes when Nexon slows the tracker down</p>
+        <div class="tbl-wrap"><table><thead><tr><th>Week of</th><th>Region</th><th>Classes</th><th>Worlds</th><th>Lv 290+ lists</th><th>Names listed</th></tr></thead>
+          <tbody>${H.weeks.map((w) => `<tr><td>${date(w.week)}</td><td>${esc(w.region.toUpperCase())}</td>
+            <td class="num ${w.classes < w.classes_expected ? "down" : ""}">${w.classes} / ${w.classes_expected}</td><td class="num">${w.worlds}</td>
+            <td class="num">${w.lists || "—"}</td><td class="num">${w.lists ? int(w.names) : "—"}</td></tr>`).join("")}</tbody></table></div></section>`;
+    const color = css("--maple-1");
+    mount("h-refresh", { type: "line", data: { datasets: [line("Stored at", color, seen, { showLine: false, pointRadius: 5 })] },
+      options: (() => { const o = baseOptions({ yFmt: hhmm, tip: (ctx) => ` Stored at ${hhmm(ctx.parsed.y)} UTC${ctx.parsed.y >= 24 ? " (next day)" : ""}` });
+        o.scales.y.min = 12; o.scales.y.max = 27; o.scales.y.ticks.stepSize = 3; o.scales.y.ticks.maxTicksLimit = 8; return o; })() });
   }
 
   // ------------------------------------------------------------------ character order (per browser)
