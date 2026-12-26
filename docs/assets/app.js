@@ -229,7 +229,7 @@
       { id: "overview", label: "Overview" }, { id: "classes", label: "Classes" }, { id: "trends", label: "Trends" },
       { id: "departures", label: "Departures" },
     ],
-    analysis: [{ id: "overview", label: "Projects" }],
+    analysis: [{ id: "overview", label: "Projects" }, { id: "forecast", label: "Forecast accuracy" }],
   };
   /** Page open in a tab (the first one when the URL names none, or an unknown one). */
   const pageOf = (view) => (PAGES[view].find((p) => p.id === state.page[view]) || PAGES[view][0]).id;
@@ -416,10 +416,10 @@
   function renderAnalysis(view) {
     state.showPage = render;
     view.innerHTML = `<div class="page-head view-toolbar ${state.toolbarPinned ? "pinned" : ""}">
-      ${subnav("analysis", "Analysis projects")}</div><div data-an-body></div>`;
+      ${subnav("analysis", "Analysis projects")}<div class="chart-toolbar" data-an-tools hidden></div></div><div data-an-body></div>`;
     watchStuck();
     const body = view.querySelector("[data-an-body]");
-    ANALYSES[pageOf("analysis")](body);
+    ANALYSES[pageOf("analysis")](body, view.querySelector("[data-an-tools]"));
   }
 
   const ANALYSES = {
@@ -446,9 +446,96 @@
           <div class="eyebrow">${p.t}</div><h2>${p.q}</h2><p class="hint">${p.how}</p>
           ${p.head ? `<p class="project-head">${p.head}</p>` : ""}<span class="project-go">Open ›</span></a>`).join("")}</div>`;
     },
+
+    forecast(body, tools) {
+      const F = state.insights?.analysis?.forecast, HZ = [1, 3, 7, 14, 30];
+      if (!F?.horizons.length) {
+        body.innerHTML = `<div class="notice">This project needs at least ${F?.min_past ? F.min_past + 1 : 8} days of class captures: it starts by itself.</div>`; return;
+      }
+      const at = (h) => F.horizons.find((x) => x.h === h), names = state.data.characters.map((c) => c.name).filter((n) => F.mine[n]);
+      state.fcH = at(state.fcH) ? state.fcH : (at(7) || F.horizons.at(-1)).h;
+      state.fcC = names.includes(state.fcC) ? state.fcC : names.includes(state.active) ? state.active : names[0];
+      tools.hidden = false;
+      const e = (v) => (v === null || v === undefined ? "—" : pct(v * 100, 0));
+      const RHY = [["daily", "Daily players"], ["regular", "Regular players"], ["occasional", "Occasional players"]];
+      const draw = () => {
+        const h = state.fcH, H = at(h), cur = F.current, few = H.origins < 7, next = plural(h, "day");
+        const rh = Object.fromEntries(H.rhythms.map((r) => [r.id, r]));
+        const mine = names.map((n) => ({ n, r: F.mine[n][h] })).filter((x) => x.r), ids = Object.keys(F.methods).sort((a, b) => H.error[a] - H.error[b]);
+        const mid = mine.map((x) => x.r.error[cur]).sort((a, b) => a - b), mineTyp = mid.length ? (mid[(mid.length - 1) >> 1] + mid[mid.length >> 1]) / 2 : null;
+        tools.innerHTML = `<div><span class="eyebrow">Forecast over</span><span class="range-note">${next} · ${int(H.players)} players · ${plural(H.origins, "past day")} replayed</span></div>
+          <div class="toolbar-right"><div class="seg range" role="group" aria-label="Forecast horizon">${HZ.map((x) =>
+            `<button data-fch="${x}" class="${x === h ? "on" : ""}" ${at(x) ? "" : `disabled title="Needs ${F.min_past + x + 1} days of captures"`}>${x}D</button>`).join("")}</div>${toolbarPin("page menu and the horizon")}</div>`;
+        const best = H.best, verdict = H.error[best] >= .95
+          ? `No method does better than always answering “zero” (100%): so short a period cannot be forecast.`
+          : few ? "It is too early to rank the methods." : best === cur
+          ? `No simpler or smarter rule clearly beats the average of 30 days, the one behind the dashboard's ETAs.`
+          : `“${F.methods[best]}” does better here (${e(H.error[best])} against ${e(H.error[cur])}).`;
+        body.innerHTML = `
+          <section class="card reveal"><div class="eyebrow">Forecast accuracy</div><h2>How far can a level ETA be trusted?</h2>
+            <p class="hint">Past days are replayed: at each one, every method forecasts the EXP of the next ${next} from what was known then, and is compared with what really happened.</p>
+            <p class="finding">Over ${next}, a typical forecast misses the EXP really earned by <b>${e(H.error[cur])}</b>${rh.daily ? `, but only by <b>${e(rh.daily.error)}</b> for people who play every day` : ""}. ${verdict}</p>
+            ${few ? `<p class="hint"><b>Early result:</b> only ${plural(H.origins, "past day")} could be replayed at this horizon so far. It firms up every day.</p>` : ""}
+            <div class="tiles">
+              ${tile("Typical error", e(H.error[cur]), `average of 30 days, over ${next}`)}
+              ${tile("Your characters", e(mineTyp), "same method, middle value", "linear-gradient(90deg,#4ade80,#22d3ee)")}
+              ${tile("Close forecasts", e(H.close[cur]), "within 25% of the real EXP", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+              ${tile("ETA range kept", H.range === null ? "—" : e(H.range), H.range === null ? (h < 7 ? "checked from 7 days on" : "needs 18 days of captures") : "real EXP inside the range shown", "linear-gradient(90deg,#fbbf24,#f87171)")}
+            </div></section>
+          <div class="grid g-2 section">
+            <section class="card reveal" style="--i:1"><h2>Which method is the least wrong?</h2><p class="hint">Typical error over ${next} (0% = perfect, lower is better)</p>
+              <ul class="bars">${ids.map((m) => `<li class="${m === cur ? "on" : ""}"><span>${F.methods[m]}${m === cur ? ` <small>used by the dashboard</small>` : ""}</span>
+                <div><i style="width:${Math.min(100, H.error[m] / Math.max(...Object.values(H.error)) * 100)}%"></i></div><b class="num">${e(H.error[m])}</b></li>`).join("")}</ul>
+              <div class="tbl-wrap"><table><thead><tr><th>Method</th><th title="Share of the forecasts within 25% of the real EXP">Close</th><th title="Total forecast against total earned: + means too optimistic">Bias</th></tr></thead>
+                <tbody>${ids.map((m) => `<tr><td>${F.methods[m]}</td><td class="num">${e(H.close[m])}</td><td class="num">${H.bias[m] >= 0 ? "+" : "−"}${pct(Math.abs(H.bias[m]) * 100, 0)}</td></tr>`).join("")}</tbody></table></div></section>
+            <section class="card reveal" style="--i:2"><h2>Who is predictable?</h2><p class="hint">Typical error of the dashboard's method, by playing rhythm and forecast length</p>
+              <div class="legend">${RHY.map(([, l], i) => `<span class="line" style="--c:${RHY_COLOR[3 - i]()}">${l}</span>`).join("")}</div>
+              <div class="chart" style="height:400px"><canvas id="fc-rhythm"></canvas></div></section>
+          </div>
+          <section class="card section reveal" style="--i:3"><div class="card-head"><div><h2>On your characters</h2>
+              <p class="hint">EXP of the last ${next}, each day: really earned, and forecast ${next} before</p></div>
+              <div class="seg fc-seg" role="group" aria-label="Character">${mine.map((x) => `<button data-fcc="${esc(x.n)}" class="${x.n === state.fcC ? "on" : ""}">${esc(x.n)}</button>`).join("")}</div></div>
+            ${mine.length ? `<div class="legend"><span style="--c:${css("--maple-1")}">Really earned</span><span class="line" style="--c:${css("--text-secondary")}">Forecast (average of 30 days)</span></div>
+            <div class="chart" style="height:280px"><canvas id="fc-mine"></canvas></div>
+            <div class="tbl-wrap"><table><thead><tr><th>Error over ${next}</th>${ids.map((m) => `<th>${F.methods[m]}</th>`).join("")}</tr></thead>
+              <tbody>${mine.map((x) => { const lo = Math.min(...ids.map((m) => x.r.error[m])); return `<tr><td>${esc(x.n)}</td>${ids.map((m) =>
+                `<td class="num">${x.r.error[m] === lo ? `<b>${e(x.r.error[m])}</b>` : e(x.r.error[m])}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>`
+              : `<p class="empty">Not enough snapshots yet over ${next}.</p>`}</section>
+          <section class="card section reveal" style="--i:4"><h2>How to read it</h2><ul class="notes">
+            <li><b>Error</b>: for one player, the sum of the misses divided by the EXP really earned. The figure shown is the median player. 100% is what you would get by always answering “zero”.</li>
+            <li><b>Players</b>: the ~100 class neighbours of each of your characters who earned EXP during the replayed days. They are close to you in the rankings, not a sample of the whole game.</li>
+            <li><b>No peeking</b>: a forecast only uses the days before it, at least ${F.min_past}. Until 30 days are collected, “average of 30 days” means “since the start”.</li>
+            <li><b>Overlap</b>: two days replayed in a row share most of their ${next}, so they are not independent proofs.</li></ul></section>`;
+        const o1 = baseOptions({ time: false, yFmt: (v) => pct(v, 0) }); o1.scales.y.beginAtZero = true;
+        o1.plugins.tooltip.callbacks.title = (it) => `Forecast over ${it[0].label}`;
+        mount("fc-rhythm", { type: "line", data: { labels: F.horizons.map((x) => plural(x.h, "day")), datasets: RHY.map(([id, l], i) =>
+          line(l, RHY_COLOR[3 - i](), F.horizons.map((x) => { const r = x.rhythms.find((y) => y.id === id); return r ? r.error * 100 : null; }), { cubicInterpolationMode: "default" })) }, options: o1 });
+        const M = F.mine[state.fcC]?.[h];
+        if (M) mount("fc-mine", { data: { datasets: [
+          line("Forecast", css("--text-secondary"), M.days.map((d, i) => ({ x: d, y: M.forecast[cur][i] })), { borderDash: [5, 4] }),
+          { type: "bar", order: 1, label: "Really earned", data: M.days.map((d, i) => ({ x: d, y: M.real[i] })), ...barStyle(css("--maple-1")), maxBarThickness: 34 }] },
+          options: (() => { const o = baseOptions({ yFmt: big }); o.scales.x.offset = true; o.scales.y.beginAtZero = true; return o; })() });
+        watchStuck();
+      };
+      draw();
+      const pick = (ev) => {
+        const b = ev.target.closest("[data-fch], [data-fcc]");
+        if (!b || b.disabled) return;
+        if (b.dataset.fch) state.fcH = Number(b.dataset.fch); else state.fcC = b.dataset.fcc;
+        draw();
+        body.querySelectorAll(".reveal").forEach((x) => x.classList.remove("reveal"));          // no entrance again
+      };
+      tools.addEventListener("click", pick); body.addEventListener("click", pick);
+    },
   };
+  /** Rhythms, from inactive to daily: an ordered scale, so shades of one hue (grey for no activity). */
+  const RHY_COLOR = ["--rhy-0", "--rhy-1", "--rhy-2", "--rhy-3"].map((v) => () => css(v));
   /** Projects with a page of their own in this tab. `head`: their main result, in one line. */
-  const PROJECTS = [];
+  const PROJECTS = [
+    { t: "Forecast accuracy", q: "How far can a level ETA be trusted?", how: "Past days replayed with six forecasting methods, on ~400 players and your characters", url: "analysis&page=forecast",
+      head: () => { const F = state.insights?.analysis?.forecast, H = F?.horizons.find((x) => x.h === 7) || F?.horizons.at(-1), d = H?.rhythms.find((r) => r.id === "daily");
+        return H ? `Over ${plural(H.h, "day")}: typical miss of <b>${pct(H.error[F.current] * 100, 0)}</b>${d ? `, <b>${pct(d.error * 100, 0)}</b> for daily players` : ""}` : "Starts after 8 days of captures"; } },
+  ];
 
   // ------------------------------------------------------------------ data health
   const RANK = { ok: 0, wait: 0, info: 0, warn: 1, bad: 2 };

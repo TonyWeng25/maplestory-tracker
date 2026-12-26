@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import db, health, levels
+from . import analysis, db, health, levels
 from .collector import CONFIG, CULVERT_IGNORE, load_config, load_culvert_ignore
 from .nexon import world_name, world_scope_label
 
@@ -421,8 +421,11 @@ def _class_trend(d: pd.DataFrame, weeks: list[str], cols: list[str]) -> dict:
     return out
 
 
-def write_insights(path: Path = INSIGHTS_JSON, **kw) -> Path:
-    return _write_json(path, build_insights(**kw))
+def write_insights(path: Path = INSIGHTS_JSON, db_path=db.DEFAULT_DB, config_path=CONFIG) -> Path:
+    tracked = [c["name"] for c in load_config(config_path)] if Path(config_path).exists() else None
+    data = build_insights(db_path)
+    data["analysis"] = analysis.build(load_frames(db_path), tracked)
+    return _write_json(path, data)
 
 
 # ---------------------------------------------------------------- Excel + CSV

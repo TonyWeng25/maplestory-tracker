@@ -24,6 +24,7 @@
   --maple: linear-gradient(135deg, var(--maple-1), var(--maple-2));
   --good: #4ade80;
   --bad: #ff7b8a;
+  --rhy-0: #5a5570; --rhy-1: #8a5cd6; --rhy-2: #b48cf5; --rhy-3: #e6d8ff;
   --series-1: #338ced;
   --series-2: #e76624;
   --series-3: #00a888;
@@ -49,6 +50,7 @@
     --grid: rgba(40, 20, 60, .07);
     --good: #0f8a32;
     --bad: #d22f4a;
+    --rhy-0: #cfc8d6; --rhy-1: #b99bea; --rhy-2: #7d4fd0; --rhy-3: #42208c;
     --series-1: #257de0;
     --series-2: #f47230;
     --series-3: #00b894;
@@ -73,6 +75,7 @@
   --grid: rgba(40, 20, 60, .07);
   --good: #0f8a32;
   --bad: #d22f4a;
+  --rhy-0: #cfc8d6; --rhy-1: #b99bea; --rhy-2: #7d4fd0; --rhy-3: #42208c;
   --series-1: #257de0;
   --series-2: #f47230;
   --series-3: #00b894;
@@ -750,3 +753,16 @@ body { overflow-x: clip; }
 @media (max-width: 960px) and (min-width: 761px) { .nav button { padding: 7px 11px; font-size: 13px; } }
 @media (max-width: 760px) { .topbar .nav { justify-content: flex-start; gap: 0; } }
 @media (max-width: 480px) { .topbar .nav button { padding: 6px 7px; font-size: 12px; } }
+
+.finding { font-size: 15.5px; line-height: 1.55; margin: 12px 0 14px; padding: 13px 16px; border-left: 4px solid var(--maple-1); background: var(--surface-2); border-radius: 0 14px 14px 0; }
+.bars { list-style: none; margin: 14px 0 18px; padding: 0; display: grid; gap: 9px; font-size: 13px; }
+.bars li { display: grid; grid-template-columns: minmax(130px, 1.1fr) 2fr 46px; gap: 10px; align-items: center; }
+.bars li small { display: block; color: var(--text-muted); font-size: 11px; }
+.bars li div { height: 12px; }
+.bars li i { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--text-muted); opacity: .55; }
+.bars li.on i { background: var(--maple-1); opacity: 1; } .bars li.on > span { font-weight: 800; }
+.bars li b { text-align: right; }
+.notes { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.55; color: var(--text-secondary); }
+.notes b { color: var(--text-primary); }
+.seg.range button:disabled { opacity: .35; cursor: default; }
+@media (max-width: 560px) { .card-head .fc-seg button { font-size: 11px; padding: 6px 0; } .bars li { grid-template-columns: 118px 1fr 44px; } .page-head.pinned .toolbar-right .seg.range { width: auto; } }

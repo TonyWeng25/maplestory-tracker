@@ -66,6 +66,8 @@ of my class?* and *who plays what at endgame?*
   moves, Culvert scores and growth, one small calendar per character, compared with the same days of the month before.
 - **Analysis** — one page per analysis project, each starting from a question; the first page lists them all with their main
   result, those shown in other tabs included.
+  - *Forecast accuracy*: past days are replayed to compare six ways of forecasting EXP with what really happened, for
+    the ~400 class neighbours and for each of your characters, over 1 to 30 days; also checks the ETA range.
 - **Data health** — opened by the coloured dot next to the update time: seven checks (late or missing snapshots, missing values,
   class neighbours, weekly counts, impossible values, Culvert weeks not entered), a coverage grid per character, the time at
   which Nexon's new data shows up, and the size of the database.
@@ -113,6 +115,7 @@ maplestory-tracker/
 │   ├── collector.py            9 boards + leaderboard neighbours → 1 snapshot / character / day
 │   ├── insights.py             class peers + GMS demographics (interpolation search)
 │   ├── db.py                   SQLite schema, migrations, analysis views
+│   ├── analysis.py             analysis projects: forecast accuracy, player profiles
 │   ├── health.py               data health report
 │   ├── notify.py               Discord alerts
 │   ├── levels.py               EXP table 1→300, %, projections

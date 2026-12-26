@@ -1079,3 +1079,60 @@ def test_health_report(tmp_path):
     assert c["Weekly demographics"]["status"] == "wait"          # Thursday: still being counted
     assert by(health.build(p, ["Hero1"], no_culvert={"hero1"}, now=now + timedelta(days=1)))["Culvert scores"]["status"] == "ok"
     assert health.build(tmp_path / "empty.db") is None
+
+
+# ---------------------------------------------------------------- analysis projects
+def _captures(rows, start="2026-11-01"):
+    """{name: [daily EXP gains]} -> class captures (one more day than gains)."""
+    import pandas as pd
+    out, d0 = [], date.fromisoformat(start)
+    for name, gains in rows.items():
+        total = 1_000_000
+        for i, g in enumerate([0, *gains]):
+            total += g or 0
+            if g is not None:
+                out.append({"region": "eu", "job": "Hero", "name": name, "snapshot_date": (d0 + timedelta(days=i)).isoformat(),
+                            "total_exp": total, "level": 280, "world_id": 46})
+    return pd.DataFrame(out)
+
+
+def test_forecast_replay_is_exact_and_never_peeks():
+    import numpy as np
+    import pandas as pd
+    from tracker import analysis
+    steady = {f"S{i}": [100 + i] * 20 for i in range(30)}
+    g = analysis.daily_gains(_captures(steady), ["region", "job", "name"])
+    f = analysis.forecast(g, g.droplevel([0, 1]).iloc[:1])
+    assert [h["h"] for h in f["horizons"]] == [1, 3, 7] and [h["origins"] for h in f["horizons"]] == [13, 11, 7]
+    for h in f["horizons"]:                                       # a steady player is forecast perfectly
+        assert all(v == 0 for v in h["error"].values()) and all(v == 1 for v in h["close"].values())
+    assert f["horizons"][2]["range"] == 1
+    assert f["mine"]["S0"]["7"]["days"][-1] == "2026-11-21" and f["mine"]["S0"]["7"]["real"][-1] == 700
+    # Changing the future changes the real value, never the forecast
+    past = np.array([[10., 0, 20, 30, 0, 0, 80, 40]])
+    a, b = (analysis._replay(np.hstack([past, [[x, x, x]]]), 3) for x in (1., 999.))
+    last = lambda r, m: r[m][r["origin"] == 8][0]
+    assert all(last(a, m) == last(b, m) for m in analysis.METHODS) and last(a, "real") == 3 and last(b, "real") == 2997
+    assert last(a, "last") == 120 and last(a, "avg3") == 120 and last(a, "med7") == 60 and last(a, "week") == 50
+    assert last(a, "avg7") == pytest.approx(170 / 7 * 3) and last(a, "avg30") == pytest.approx(180 / 8 * 3)
+    empty = analysis.forecast(pd.DataFrame(), pd.DataFrame())
+    assert empty["horizons"] == [] and empty["mine"] == {}
+
+
+def test_player_rhythms(tmp_path):
+    from tracker import analysis
+    rows = {f"Off{i}": [0] * 10 for i in range(8)} | {f"Rare{i}": [0] * 8 + [5, 5] for i in range(6)} \
+        | {f"Reg{i}": [9, 0] * 5 for i in range(5)} | {f"Day{i}": [7] * 10 for i in range(4)} | {"Gap": [7, 7, None, 7, 7, 7, 7, 7, 7, 7]}
+    peers = _captures({**rows, "Me": [3] * 10})
+    prog = _captures({"Me": [3] * 10}).rename(columns={"name": "character"})
+    r = analysis.build({"peers": peers, "progress": prog}, ["Me"])
+    p = r["profiles"]
+    assert [g["players"] for g in p["groups"]] == [8, 6, 5, 5]    # a missed day does not make a player inactive
+    assert p["players"] == sum(p["histogram"]) == 24 and "Me" not in str(p["by_job"])
+    assert p["you"][0]["rhythm"] == 3 and p["you"][0]["same_rhythm"] == 5 and p["you"][0]["peers"] == 24
+    assert abs(sum(g["exp_share"] for g in p["groups"]) - 1) < 1e-3
+    assert list(analysis.rhythm_of([0, .01, .29, .3, .79, .8, 1])) == [0, 1, 1, 2, 2, 3, 3]
+    text = json.dumps({"f": r["forecast"], "p": p}, allow_nan=False)
+    assert not any(n in text for n in ("Off0", "Rare0", "Day0"))  # no player is named
+    none = analysis.build({"peers": peers.iloc[:0], "progress": prog}, ["Me"])
+    assert none["profiles"] is None and none["forecast"]["horizons"] == []
