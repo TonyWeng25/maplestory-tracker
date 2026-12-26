@@ -732,3 +732,9 @@ body { overflow-x: clip; }
 .cov-days i.none { background: var(--surface-2); }
 .cov-legend { margin-top: 14px; } .cov-legend i { display: inline-block; width: 12px; height: 12px; flex: none; margin: 0 4px 0 10px; } .cov-legend i:first-child { margin-left: 0; }
 @media (max-width: 560px) { .cov { grid-template-columns: 1fr auto; } .cov-days { grid-column: 1 / -1; } }
+
+/* Monthly recap: one small square per day, darker = more EXP */
+.rc-month { display: grid; grid-template-columns: repeat(auto-fill, minmax(13px, 1fr)); gap: 3px; margin-top: 12px; }
+.rc-month i { height: 13px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border); }
+.rc-month i.on { background: color-mix(in srgb, var(--c) var(--a, 100%), var(--surface-2)); border-color: transparent; }
+.rc-month i.none { background: transparent; border-style: dashed; opacity: .6; }

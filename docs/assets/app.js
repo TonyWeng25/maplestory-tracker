@@ -23,6 +23,7 @@
     remount: null,          // re-draws the time-series charts of the current view when the range changes
     threshold: [260, 270, 280, 285, 290, 295, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
     recapWeek: /^\d{4}-\d{2}-\d{2}$/.test(params.get("w") || "") ? params.get("w") : null,
+    recapMonth: /^\d{4}-(0[1-9]|1[0-2])$/.test(params.get("m") || "") ? params.get("m") : null,
     page: { [firstView]: params.get("page") },       // page open inside each tab that has several (?page=…)
     data: null,
     insights: null,
@@ -208,7 +209,9 @@
     state.active ? u.searchParams.set("c", state.active) : u.searchParams.delete("c");
     const pg = PAGES[state.view], cur = pg && pageOf(state.view);
     cur && cur !== pg[0].id ? u.searchParams.set("page", cur) : u.searchParams.delete("page");
-    state.view === "recap" && state.recapWeek ? u.searchParams.set("w", state.recapWeek) : u.searchParams.delete("w");
+    const recap = state.view === "recap" ? pageOf("recap") : null;
+    recap === "week" && state.recapWeek ? u.searchParams.set("w", state.recapWeek) : u.searchParams.delete("w");
+    recap === "month" && state.recapMonth ? u.searchParams.set("m", state.recapMonth) : u.searchParams.delete("m");
     history.replaceState(null, "", u);
   }
   document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
@@ -221,6 +224,7 @@
       { id: "overview", label: "Overview" }, { id: "activity", label: "Activity" }, { id: "rankings", label: "Rankings" },
       { id: "rivals", label: "Rivals" }, { id: "goals", label: "Goals" }, { id: "culvert", label: "Culvert" },
     ],
+    recap: [{ id: "week", label: "Week" }, { id: "month", label: "Month" }],
     demographics: [
       { id: "overview", label: "Overview" }, { id: "classes", label: "Classes" }, { id: "trends", label: "Trends" },
       { id: "departures", label: "Departures" },
@@ -263,7 +267,7 @@
     if (state.view === "characters") {                               // the selector and the menu stay as they are
       state.keepSelectors = true;
       try { render(); } finally { state.keepSelectors = false; }
-    } else state.showPage?.();                                       // Demographics: only the page body changes
+    } else state.showPage?.();                                       // the tab draws its own page
     const nav = document.querySelector(".subnav");
     markPage(nav, a.dataset.page);
     toPageTop(nav);
@@ -1427,11 +1431,147 @@
     return `<span class="chg ${cls}">${cls === "flat" ? "= " : cls === "up" ? "▲ " : "▼ "}${nf1.format(Math.abs(d))}%</span>`;
   };
 
+  /** Page menu + ‹ period › selector of the Recap tab. `periods`: latest first. */
+  function recapHead(title, note, unit, label, periods, idx) {
+    return `<div class="page-head view-toolbar ${state.toolbarPinned ? "pinned" : ""}">
+      ${subnav("recap", "Recap pages")}
+      <div class="chart-toolbar">
+        <div><span class="eyebrow">${title}</span><span class="range-note">${note} · ‹ › for past ${unit}s</span></div>
+        <div class="toolbar-right">
+          <div class="seg week-nav" role="group" aria-label="${unit}">
+            <button data-wk="${periods[idx + 1] || ""}" ${periods[idx + 1] ? "" : "disabled"} aria-label="Previous ${unit}">‹</button>
+            <span class="wk-label">${label}</span>
+            <button data-wk="${periods[idx - 1] || ""}" ${idx > 0 ? "" : "disabled"} aria-label="Next ${unit}">›</button>
+          </div>
+          ${toolbarPin("page menu and the " + unit)}</div></div></div>`;
+  }
+
+  // ------------------------------------------------------------------ monthly recap
+  const monthEnd = (m) => { const [y, k] = m.split("-").map(Number); return new Date(Date.UTC(y, k, 0)).toISOString().slice(0, 10); };
+  const monthBefore = (m) => addDays(m + "-01", -1).slice(0, 7);
+  const monthName = (m) => new Date(m + "-01T00:00:00Z").toLocaleDateString(L, { month: "long", year: "numeric", timeZone: "UTC" });
+
+  /** One character over a calendar month (up to day `until`): EXP from snapshot to snapshot, activity, Culvert weeks. */
+  function monthOf(c, m, until = monthEnd(m)) {
+    const from = m + "-01", h = c.history;
+    const before = [...h].reverse().find((r) => r.d < from), inside = h.filter((r) => r.d >= from && r.d <= until);
+    if (!inside.length) return null;
+    const start = before || inside[0], end = inside.at(-1), gains = dailyGains(c);
+    const days = Array.from({ length: spanDays(from, monthEnd(m)) }, (_, k) => addDays(from, k));
+    const perDay = days.map((d) => (d > end.d || d <= start.d ? null : gains.get(d)?.exp ?? 0));
+    const known = days.filter((_, i) => perDay[i] !== null);
+    const top = known.reduce((b, d) => ((gains.get(d)?.exp || 0) > (b ? b.exp : 0) ? { d, exp: gains.get(d).exp } : b), null);
+    // A Culvert week belongs to the month of its Thursday
+    const scores = (c.weekly || []).filter((w) => w.culvert !== null && w.week_start.startsWith(m) && w.week_start <= until);
+    const past = (c.weekly || []).filter((w) => w.culvert !== null && w.week_start < from).at(-1);
+    return {
+      exp: end.total - start.total, partial: !before, from: start, to: end, days, perDay,
+      active: perDay.filter((v) => v > 0).length, tracked: known.length, top, streak: streaks(known, gains),
+      ups: c.level_ups.filter((u) => u.date >= from && u.date <= until), rank: end.r_job, rankFrom: start.r_job,
+      scores, culvert: scores.length ? Math.max(...scores.map((w) => w.culvert)) : null,
+      culvertFrom: past?.culvert ?? (scores.length > 1 ? scores[0].culvert : null), culvertTo: scores.at(-1)?.culvert ?? null,
+    };
+  }
+
+  function renderMonth(view, chars, first, last) {
+    const months = [];
+    for (let m = last.slice(0, 7); m >= first.slice(0, 7); m = monthBefore(m)) months.push(m);
+    const m = months.includes(state.recapMonth) ? state.recapMonth : months[0], idx = months.indexOf(m), prev = monthBefore(m);
+    const live = m >= new Date().toISOString().slice(0, 7);
+    // Same number of days of the month before, and only when they were all tracked
+    const before = (c, x) => {
+      const n = Number(x.to.d.slice(8)), whole = x.to.d === monthEnd(m), until = whole ? monthEnd(prev) : `${prev}-${String(n).padStart(2, "0")}`;
+      if (until > monthEnd(prev)) return null;
+      const q = monthOf(c, prev, until);
+      return q && !q.partial && q.tracked === spanDays(prev + "-01", until) ? q : null;
+    };
+    const rows = chars.map((c) => { const x = monthOf(c, m); return { c, x, p: x && before(c, x) }; }).filter((r) => r.x);
+    const upTo = rows.length ? rows.map((r) => r.x.to.d).sort().at(-1) : last, dayNo = Number(upTo.slice(8)), len = spanDays(m + "-01", monthEnd(m));
+    const versus = dayNo < len ? `vs 1–${dayNo} ${monthName(prev).split(" ")[0]}` : `vs ${monthName(prev).split(" ")[0]}`;
+    const sum = (f) => rows.reduce((a, r) => a + f(r), 0);
+    const total = sum((r) => r.x.exp), prevTotal = rows.length && rows.every((r) => r.p) ? sum((r) => r.p.exp) : null;
+    const ups = rows.flatMap((r) => r.x.ups.map((u) => ({ c: r.c, ...u })));
+    const raiders = rows.filter((r) => !r.c.culvert_ignored), weeksIn = new Set(raiders.flatMap((r) => r.x.scores.map((w) => w.week_start)));
+    const culvert = raiders.reduce((a, r) => a + r.x.scores.reduce((s, w) => s + w.culvert, 0), 0);
+    const active = sum((r) => r.x.active), tracked = sum((r) => r.x.tracked);
+
+    const hl = [];
+    ups.forEach((u) => hl.push(["⬆", `<b>${esc(u.c.name)}</b> reached <b>Lv ${u.level}</b> on ${dshort(u.date)}`]));
+    const mvp = [...rows].sort((a, b) => b.x.exp - a.x.exp)[0];
+    if (mvp && mvp.x.exp > 0 && rows.length > 1) hl.push(["★", `<b>${esc(mvp.c.name)}</b> earned the most EXP: ${big(mvp.x.exp)} (${pct(mvp.x.exp / total * 100, 0)} of the account)`]);
+    const top = rows.filter((r) => r.x.top).sort((a, b) => b.x.top.exp - a.x.top.exp)[0];
+    if (top) hl.push(["◆", `Best day: <b>${esc(top.c.name)}</b>, ${big(top.x.top.exp)} EXP on ${dshort(top.x.top.d)}`]);
+    const run = rows.filter((r) => r.x.streak.best > 2).sort((a, b) => b.x.streak.best - a.x.streak.best)[0];
+    if (run) hl.push(["●", `Longest streak: <b>${esc(run.c.name)}</b>, ${plural(run.x.streak.best, "day")} in a row`]);
+    const climb = rows.filter((r) => r.x.rank && r.x.rankFrom).map((r) => ({ ...r, d: r.x.rankFrom - r.x.rank })).sort((a, b) => b.d - a.d)[0];
+    if (climb && climb.d > 0) hl.push(["▲", `<b>${esc(climb.c.name)}</b> climbed ${plural(climb.d, "place")} in the ${esc(climb.c.job)} ranking (#${int(climb.x.rank)})`]);
+    const grew = raiders.filter((r) => r.x.culvertFrom && r.x.culvertTo).map((r) => ({ ...r, g: (r.x.culvertTo / r.x.culvertFrom - 1) * 100 })).sort((a, b) => b.g - a.g)[0];
+    if (grew && grew.g >= 1) hl.push(["⚑", `Best Culvert growth: <b>${esc(grew.c.name)}</b>, +${nf1.format(grew.g)}% (${int(grew.x.culvertTo)})`]);
+    if (!hl.length) hl.push(["·", "A quiet month: nothing stood out."]);
+
+    view.innerHTML = `
+      ${recapHead("Monthly recap", "Calendar month", "month", monthName(m), months, idx)}
+      <section class="card section reveal recap-hero">
+        <div class="card-head"><div><div class="eyebrow">${monthName(m)}</div>
+          <h2>${live ? "This month so far" : "Your month in MapleStory"}</h2>
+          <p class="hint">${live ? `Day ${dayNo} of ${len}, snapshots up to ${dshort(upTo)}.` : `1 – ${dayNo} ${monthName(m)}, from snapshot to snapshot.`}
+            ${rows.some((r) => r.x.partial) ? ` Tracking started on ${dshort(first)}: the days before are not counted.` : ""}</p></div>
+          <span class="status-chip ${live ? "live" : ""}">${live ? "In progress" : "Final"}</span></div>
+        <div class="tiles">
+          ${tile("EXP gained", big(total), prevTotal !== null ? `${chgBadge(total, prevTotal)} ${versus}` : "all characters")}
+          ${tile("Levels gained", int(sum((r) => r.x.to.lvl - r.x.from.lvl)), ups.length ? plural(ups.length, "level-up") : "no level-up", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+          ${tile("Culvert", culvert ? int(culvert) : "—", culvert ? `total of ${plural(weeksIn.size, "week")}` : "no score entered", "linear-gradient(90deg,#fbbf24,#f87171)")}
+          ${tile("Active days", tracked ? `${pct(active / tracked * 100, 0)}` : "—", `${int(active)} of ${int(tracked)} character-days`, "linear-gradient(90deg,#4ade80,#22d3ee)")}
+        </div>
+      </section>
+      <div class="grid g-21 section">
+        <section class="card reveal" style="--i:1"><h2>EXP per day</h2><p class="hint">Stacked by character</p>
+          <div class="chart" style="height:290px"><canvas id="recap-month"></canvas></div></section>
+        <section class="card reveal" style="--i:2"><h2>Highlights</h2>
+          <ul class="highlights">${hl.map(([i, t]) => `<li><span class="hl-i">${i}</span><span>${t}</span></li>`).join("")}</ul></section>
+      </div>
+      <div class="grid recap-chars section">${rows.map(({ c, x, p }, i) => {
+        const max = Math.max(...x.perDay.map((v) => v || 0));
+        return `<section class="card reveal recap-char" style="--c:${colorOf(c._i)};--i:${i + 3}">
+          <div class="rc-head">${sprite(c)}<div><b>${esc(c.name)}</b><small>${esc(c.job || "")} · ${esc(c.world_name || "")}</small></div></div>
+          <div class="rc-exp"><span class="num">${big(x.exp)}</span> EXP ${p ? `<span title="${versus}">${chgBadge(x.exp, p.exp)}</span>` : ""}</div>
+          <div class="rc-lvl">Lv ${x.from.lvl} <small>${x.from.pct === null ? "" : nf1.format(x.from.pct) + "%"}</small> → <b>Lv ${x.to.lvl}</b> <small>${x.to.pct === null ? "" : nf1.format(x.to.pct) + "%"}</small></div>
+          <div class="rc-month" aria-label="${x.active} active days of ${x.tracked}">${x.perDay.map((v, k) => `<i class="${v === null ? "none" : v > 0 ? "on" : ""}" ${v > 0 ? `style="--a:${Math.round(30 + 70 * Math.sqrt(v / max))}%"` : ""}
+            title="${dshort(x.days[k])}: ${v !== null ? big(v) + " EXP" : x.days[k] > last ? "to come" : "not tracked"}"></i>`).join("")}</div>
+          <dl class="rc-stats">
+            <div><dt>EXP / day</dt><dd>${x.tracked ? big(x.exp / x.tracked) : "—"}</dd></div>
+            <div><dt>Active days</dt><dd>${x.active} / ${x.tracked}</dd></div>
+            <div><dt>Longest streak</dt><dd>${plural(x.streak.best, "day")}</dd></div>
+            <div><dt>Best day</dt><dd>${x.top ? `${big(x.top.exp)} <small class="muted">${dshort(x.top.d)}</small>` : "—"}</dd></div>
+            <div><dt>Class rank</dt><dd>${x.rank ? "#" + int(x.rank) : "—"} ${x.rank && x.rankFrom && x.rank !== x.rankFrom ? `<span class="chg ${x.rank < x.rankFrom ? "up" : "down"}">${x.rank < x.rankFrom ? "▲" : "▼"} ${int(Math.abs(x.rankFrom - x.rank))}</span>` : ""}</dd></div>
+            ${c.culvert_ignored ? "" : `<div><dt>Culvert best</dt><dd>${x.culvert === null ? `<span class="muted">not entered</span>` : `${int(x.culvert)} ${x.culvertFrom ? chgBadge(x.culvertTo, x.culvertFrom) : ""}`}</dd></div>`}
+          </dl>
+        </section>`; }).join("")}</div>`;
+    view.querySelectorAll("[data-wk]").forEach((b) => b.addEventListener("click", () => {
+      if (!b.dataset.wk) return;
+      state.recapMonth = b.dataset.wk === months[0] ? null : b.dataset.wk; setUrl(); render();
+    }));
+    watchStuck();
+    const days = rows[0]?.x.days || [];
+    mount("recap-month", { type: "bar", data: { labels: days.map((d) => Number(d.slice(8))), datasets: rows.map(({ c, x }) => ({
+      label: c.name, data: x.perDay, ...barStyle(colorOf(c._i)), borderRadius: 3, borderSkipped: false, stack: "exp", maxBarThickness: 24 })) },
+      options: (() => {
+        const o = baseOptions({ time: false, yFmt: big });
+        o.scales.x.stacked = o.scales.y.stacked = true;
+        o.plugins.legend = { display: rows.length > 1, position: "bottom", labels: { color: css("--text-secondary"), usePointStyle: true, boxWidth: 8 } };
+        o.plugins.tooltip.callbacks.title = (it) => date(days[it[0].dataIndex]);
+        o.plugins.tooltip.callbacks.footer = (it) => `Total: ${big(it.reduce((a, y) => a + (y.parsed.y || 0), 0))}`;
+        return o;
+      })() }, { empty: "No snapshot in this month." });
+  }
+
   function renderRecap(view) {
     const chars = state.data.characters;
     const last = chars.map((c) => c.history.at(-1)?.d).filter(Boolean).sort().at(-1);
     const first = chars.map((c) => c.history[0]?.d).filter(Boolean).sort()[0];
     if (!last) { view.innerHTML = `<div class="notice">No snapshot yet.</div>`; return; }
+    state.showPage = render;
+    if (pageOf("recap") === "month") { renderMonth(view, chars, first, last); return; }
     const current = gmsWeek(new Date(last + "T12:00:00Z")), oldest = gmsWeek(new Date(first + "T12:00:00Z"));
     const weeks = [];
     for (let w = current; w >= oldest; w = addDays(w, -7)) weeks.push(w);
@@ -1476,16 +1616,7 @@
 
     const idx = weeks.indexOf(ws);
     view.innerHTML = `
-      <div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">
-        <div><span class="eyebrow">Weekly recap</span><span class="range-note">GMS week, Thursday to Wednesday · ‹ › for past weeks</span></div>
-        <div class="toolbar-right">
-          <div class="seg week-nav" role="group" aria-label="Week">
-            <button data-wk="${weeks[idx + 1] || ""}" ${weeks[idx + 1] ? "" : "disabled"} aria-label="Previous week">‹</button>
-            <span class="wk-label">${dshort(ws)} – ${dshort(we)}</span>
-            <button data-wk="${weeks[idx - 1] || ""}" ${idx > 0 ? "" : "disabled"} aria-label="Next week">›</button>
-          </div>
-          ${toolbarPin("week")}</div>
-      </div>
+      ${recapHead("Weekly recap", "GMS week, Thursday to Wednesday", "week", `${dshort(ws)} – ${dshort(we)}`, weeks, idx)}
       <section class="card section reveal recap-hero">
         <div class="card-head"><div><div class="eyebrow">Week of ${date(ws)}</div>
           <h2>${inProgress ? "This week so far" : "Your week in MapleStory"}</h2>
@@ -1525,6 +1656,7 @@
       // Back on the latest week: no date kept, so the link always opens the week in progress
       state.recapWeek = b.dataset.wk === weeks[0] ? null : b.dataset.wk; setUrl(); render();
     }));
+    watchStuck();
     const labels = Array.from({ length: 7 }, (_, k) => addDays(ws, k));
     mount("recap-days", { type: "bar", data: { labels: labels.map((d) => `${dayName(d)} ${Number(d.slice(8))}`), datasets: rows.map(({ c, w }) => ({
       label: c.name, data: w.perDay, ...barStyle(colorOf(c._i)), borderRadius: 4, borderSkipped: false, stack: "exp", maxBarThickness: 44 })) },
