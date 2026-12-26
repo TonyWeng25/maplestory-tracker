@@ -268,7 +268,7 @@ def weekly_recap(dash: dict, ws: str) -> dict | None:
         text += f" · Culvert: **{sum(scores):,}** ({len(scores)} of {raiders} entered)"
     if best:
         text += f"\nBest day: **{md(best[0])}**, {big(best[1])} EXP on {day(best[2], weekday=True)}"
-    return embed(f"📅 Weekly recap · {day(ws)} – {day(we)}", VIOLET, text, fields,
+    return embed(f"📅 Weekly recap · {start.day if ws[:7] == we[:7] else day(ws)} – {day(we)}", VIOLET, text, fields,
                  url=site(f"?view=recap&w={ws}"), footer="Change compared with the week before")
 
 

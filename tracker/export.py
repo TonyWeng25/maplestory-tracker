@@ -311,6 +311,30 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, ignore_path=CULVE
     return out
 
 
+def _same(path: Path, data: dict) -> bool:
+    """Is the published file already this content (its generation time aside)?"""
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    new = json.loads(json.dumps(data, ensure_ascii=False, allow_nan=False))
+    return {**old, "generated_at": None} == {**new, "generated_at": None}
+
+
+def refresh(db_path=db.DEFAULT_DB) -> bool:
+    """Rebuild the exports only if they changed without a new snapshot: a character added to the Culvert ignore list,
+    a new version of the tracker, a health check that turned. True when something was written."""
+    changed = not _same(DASHBOARD_JSON, build_dashboard(db_path))
+    if changed:
+        write_dashboard(db_path=db_path)
+        write_excel(db_path)
+    data = insights_data(db_path)
+    if not _same(INSIGHTS_JSON, data):
+        _write_json(INSIGHTS_JSON, data)
+        changed = True
+    return changed
+
+
 def _write_json(path: Path, data: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
@@ -421,11 +445,15 @@ def _class_trend(d: pd.DataFrame, weeks: list[str], cols: list[str]) -> dict:
     return out
 
 
-def write_insights(path: Path = INSIGHTS_JSON, db_path=db.DEFAULT_DB, config_path=CONFIG) -> Path:
+def insights_data(db_path=db.DEFAULT_DB, config_path=CONFIG) -> dict:
     tracked = [c["name"] for c in load_config(config_path)] if Path(config_path).exists() else None
     data = build_insights(db_path)
     data["analysis"] = analysis.build(load_frames(db_path), tracked)
-    return _write_json(path, data)
+    return data
+
+
+def write_insights(path: Path = INSIGHTS_JSON, **kw) -> Path:
+    return _write_json(path, insights_data(**kw))
 
 
 # ---------------------------------------------------------------- Excel + CSV

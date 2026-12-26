@@ -193,8 +193,8 @@ def profiles(gains: pd.DataFrame, mine: pd.DataFrame, latest: pd.DataFrame, my_i
     top10 = p.per_day.sort_values(ascending=False).head(max(1, round(len(p) / 10))).sum() / p.per_day.sum() if p.per_day.sum() else 0
     ga = g[p.rhythm.to_numpy() > 0]
     rate = lambda x: round(float((x > 0).to_numpy().sum() / x.notna().to_numpy().sum()), 4)     # noqa: E731
-    weekday = [{"day": d, "days": int((g.columns.dayofweek == d).sum()), "active": rate(ga.loc[:, ga.columns.dayofweek == d])}
-               for d in (3, 4, 5, 6, 0, 1, 2) if (g.columns.dayofweek == d).any()] if len(ga) else []
+    weekday = [{"day": d, "days": int((g.columns.day_of_week == d).sum()), "active": rate(ga.loc[:, ga.columns.day_of_week == d])}
+               for d in (3, 4, 5, 6, 0, 1, 2) if (g.columns.day_of_week == d).any()] if len(ga) else []
 
     you = []
     d = _describe(mine.reindex(columns=g.columns)) if len(mine) else pd.DataFrame()

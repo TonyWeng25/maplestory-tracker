@@ -128,7 +128,9 @@ def cmd_update(a):
         logging.error("No character collected.")
         return 1
     if not any(s["stored"] for s in snaps):
-        logging.info("Nothing new from Nexon: peers and exports left as they are.")
+        changed = export.refresh(a.db)
+        logging.info("Nothing new from Nexon: %s.", "exports refreshed (settings or code changed)" if changed
+                     else "peers and exports left as they are")
         return 0
     code = 0
     try:

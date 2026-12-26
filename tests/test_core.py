@@ -1006,7 +1006,7 @@ def test_discord_recaps(tmp_path):
     h = _Hook()
     assert send(2026, 12, 24, 5, 0, hook=h) == 0 and h.got == []                 # 06:00 in Paris: too early
     assert send(2026, 12, 24, 9, 0, hook=h) == 0                                 # Thursday 10:00: daily + weekly
-    assert [e["title"] for e in h.got] == ["☀️ Daily recap · Wednesday 23 December", "📅 Weekly recap · 17 December – 23 December"]
+    assert [e["title"] for e in h.got] == ["☀️ Daily recap · Wednesday 23 December", "📅 Weekly recap · 17 – 23 December"]
     assert "reached Lv 291" in h.got[0]["fields"][0]["value"]
     assert "Culvert 150 (+50%)" in h.got[1]["fields"][0]["value"] and "Lv 290 → Lv 291" in h.got[1]["fields"][0]["name"]
     send(2026, 12, 24, 10, 50, hook=h)
@@ -1136,3 +1136,21 @@ def test_player_rhythms(tmp_path):
     assert not any(n in text for n in ("Off0", "Rare0", "Day0"))  # no player is named
     none = analysis.build({"peers": peers.iloc[:0], "progress": prog}, ["Me"])
     assert none["profiles"] is None and none["forecast"]["horizons"] == []
+
+
+def test_exports_are_rewritten_only_when_they_change(tmp_path, monkeypatch):
+    from tracker import export
+    p = _alert_db(tmp_path / "t.db")
+    ignore = tmp_path / "ignore.txt"
+    monkeypatch.setattr(export, "DASHBOARD_JSON", tmp_path / "d.json")
+    monkeypatch.setattr(export, "INSIGHTS_JSON", tmp_path / "i.json")
+    monkeypatch.setattr(export, "write_dashboard", lambda db_path: export._write_json(export.DASHBOARD_JSON, build(db_path)))
+    monkeypatch.setattr(export, "write_excel", lambda db_path: None)
+    real = export.build_dashboard
+    build = lambda db_path: real(db_path, tmp_path / "none.json", ignore)
+    monkeypatch.setattr(export, "build_dashboard", build)
+    assert export.refresh(p) is True and export.refresh(p) is False
+    ignore.write_text("hero1")
+    assert export.refresh(p) is True
+    c = json.loads((tmp_path / "d.json").read_text())["characters"][0]
+    assert c["culvert_ignored"] and c["weekly"] == []
