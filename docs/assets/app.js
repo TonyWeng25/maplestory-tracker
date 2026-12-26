@@ -241,12 +241,14 @@
       if (on) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
     });
   }
-  /** After a page change: if the menu has scrolled away, come back to it (the new page starts there). */
+  /** After a page change: if the menu had scrolled away (or is pinned and stuck), the new page starts at its top. */
   function toPageTop(nav) {
-    const bar = document.querySelector(".mini-roster.show");
-    const top = document.querySelector(".topbar").offsetHeight + (bar ? bar.offsetHeight : 0) + 12;
-    const y = nav.getBoundingClientRect().top;
-    if (y < top) scrollTo({ top: Math.max(0, scrollY + y - top) });
+    const block = nav.closest(".page-head") || nav, first = block.nextElementSibling;
+    const bar = document.querySelector(".mini-roster.show"), pinned = block.classList.contains("pinned");
+    const above = document.querySelector(".topbar").offsetHeight + (bar || (pinned && state.view === "characters") ? miniRoster().offsetHeight : 0) + 12;
+    // Pinned: the block stays on screen, so aim at the content under it; otherwise at the block itself
+    const y = pinned && first ? first.getBoundingClientRect().top - block.offsetHeight : block.getBoundingClientRect().top;
+    if (y < above) scrollTo({ top: Math.max(0, scrollY + y - above) });
   }
   document.addEventListener("click", (e) => {
     const a = e.target.closest(".subnav [data-page]");
@@ -704,10 +706,10 @@
       </section>`;
     const body = pages[pageOf("characters")]();
     if (keep) {      // new character or page: the selector and the menu stay, everything below is replaced
-      [...view.children].forEach((el) => { if (!el.matches(".roster-head, .roster, .subnav")) el.remove(); });
+      [...view.children].forEach((el) => { if (!el.matches(".roster-head, .roster, .page-head")) el.remove(); });
       view.insertAdjacentHTML("beforeend", body);
     } else {
-      view.innerHTML = roster(chars) + subnav("characters", "Character pages") + body;
+      view.innerHTML = roster(chars) + `<div class="page-head">${subnav("characters", "Character pages")}</div>` + body;
       bindRoster(view);
       markPage(view.querySelector(".subnav"), pageOf("characters"));
     }
@@ -1141,7 +1143,7 @@
   const pinIcon = `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M10.6 1.2l4.2 4.2-1.4 1.4-.7-.7-2.5 2.5.3 3.2-1.4 1.4-2.6-2.6-3.3 3.3-1-1 3.3-3.3L2.9 7l1.4-1.4 3.2.3L10 3.4l-.7-.7z"/></svg>`;
   /** Pin for a view's selector bar (Compare: period, GMS Insights: level threshold): the bar sticks under the header. */
   function toolbarPin(what) {
-    return `<button class="pin-btn" data-toolbar-pin aria-pressed="${state.toolbarPinned}" title="Keep the ${what} selector visible while scrolling">
+    return `<button class="pin-btn" data-toolbar-pin aria-pressed="${state.toolbarPinned}" title="Keep the ${what} selector on screen while scrolling">
       ${pinIcon}<span>${state.toolbarPinned ? "Pinned" : "Pin"}</span></button>`;
   }
   document.addEventListener("click", (e) => {
@@ -1153,10 +1155,11 @@
       b.querySelector("span").textContent = state.toolbarPinned ? "Pinned" : "Pin";
     });
     document.querySelectorAll(".view-toolbar").forEach((t) => t.classList.toggle("pinned", state.toolbarPinned));
+    watchStuck();
   });
 
   function pinButton() {
-    return `<button class="pin-btn" data-pin aria-pressed="${state.pinned}" title="Keep the character selector visible while scrolling">
+    return `<button class="pin-btn" data-pin aria-pressed="${state.pinned}" title="Keep the characters and the page menu on screen while scrolling">
       ${pinIcon}<span>${state.pinned ? "Pinned" : "Pin"}</span></button>`;
   }
   function miniRoster() {
@@ -1182,6 +1185,25 @@
     });
     if (!state.pinned) miniRoster().classList.remove("show");
     else watchRoster(document.getElementById("view"));
+    pinMenu();
+  }
+  /** Characters: the page menu is pinned along with the characters, right under their bar. */
+  function pinMenu() {
+    document.documentElement.style.setProperty("--mini-h", miniRoster().offsetHeight + "px");
+    document.querySelector("#view > .page-head")?.classList.toggle("pinned", state.pinned && state.view === "characters");
+    watchStuck();
+  }
+  /** A pinned bar gets its background only once it is stuck (same look as an unpinned one until then). */
+  let stuckObserver = null;
+  function watchStuck() {
+    stuckObserver?.disconnect();
+    document.querySelectorAll("#view .stuck").forEach((el) => el.classList.remove("stuck"));
+    const bar = document.querySelector("#view > .page-head.pinned");
+    if (!bar) return;
+    const top = Math.round(parseFloat(getComputedStyle(bar).top)) || 0;
+    stuckObserver = new IntersectionObserver(([e]) => bar.classList.toggle("stuck", e.intersectionRatio < 1 && e.boundingClientRect.top <= top + 1),
+      { threshold: [1], rootMargin: `-${top + 1}px 0px 0px 0px` });
+    stuckObserver.observe(bar);
   }
   function watchRoster(view) {
     const bar = miniRoster(), target = view.querySelector(".roster");
@@ -1198,11 +1220,13 @@
       ${(() => { const h = state.data.characters.find((c) => c.name === state.active)?.history || [];
                  return rangeControl(spanDays(h[0]?.d, h.at(-1)?.d)); })()}
       ${pinButton()}</div>`;
-    const topH = document.querySelector(".topbar").offsetHeight;
+    // The bar takes over as soon as the selector reaches it, which is also when the page menu sticks under it
+    const topH = document.querySelector(".topbar").offsetHeight + bar.offsetHeight;
     rosterObserver = new IntersectionObserver(([e]) => {
       bar.classList.toggle("show", state.pinned && !e.isIntersecting && e.boundingClientRect.top < topH);
     }, { rootMargin: `-${topH}px 0px 0px 0px` });
     rosterObserver.observe(target);
+    pinMenu();
   }
 
   // ------------------------------------------------------------------ rankings with neighbours
@@ -1917,13 +1941,15 @@
       drawClassTrend();
     }
 
-    view.innerHTML = `${subnav("insights", "GMS Insights pages")}
-      <div class="chart-toolbar view-toolbar ${state.toolbarPinned ? "pinned" : ""} reveal">
+    view.innerHTML = `<div class="page-head view-toolbar ${state.toolbarPinned ? "pinned" : ""}">
+      ${subnav("insights", "GMS Insights pages")}
+      <div class="chart-toolbar">
         <div><span class="eyebrow">GMS Insights</span><span class="range-note">${region} · week of ${date(R.date)}</span></div>
         <div class="toolbar-right"><div class="seg th-seg" role="group" aria-label="Level threshold">${ths.map((t) =>
           `<button data-th="${t}" class="${t === S.m.T ? "on" : ""}" aria-pressed="${t === S.m.T}">${lab(t)}</button>`).join("")}</div>
-          ${toolbarPin("level")}</div></div>
+          ${toolbarPin("page menu and the level")}</div></div></div>
       <div data-ins-body></div>`;
+    watchStuck();
     showBody(S.m.T);
     markPage(view.querySelector(".subnav"), pageOf("insights"));
     view.querySelectorAll("[data-th]").forEach((b) => b.addEventListener("click", () => {
@@ -1946,7 +1972,13 @@
   const setTopbarHeight = () => document.documentElement.style.setProperty(
     "--topbar-h", document.querySelector(".topbar").offsetHeight + "px");
   setTopbarHeight();
-  addEventListener("resize", () => { setTopbarHeight(); if (state.view === "characters") watchRoster(document.getElementById("view")); });
+  const onHeaderSize = () => {
+    setTopbarHeight();
+    if (state.view === "characters") watchRoster(document.getElementById("view"));
+    watchStuck();
+  };
+  addEventListener("resize", onHeaderSize);
+  new ResizeObserver(onHeaderSize).observe(document.querySelector(".topbar"));   // e.g. once the web fonts are loaded
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => render());
   load();
 })();
