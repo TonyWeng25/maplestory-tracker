@@ -683,8 +683,8 @@
         </section>
       </div>`;
     pages.rivals = () => `
-      ${rivalsCard(c) || `<div class="notice">Rivals appear with the next daily snapshot.</div>`}
-      ${benchmarkCard(c)}`;
+      ${benchmarkCard(c)}
+      ${rivalsCard(c) || `<div class="notice">Rivals appear with the next daily snapshot.</div>`}`;
     pages.rankings = () => `
       ${chartBar}
       <section class="card reveal" style="--i:4">
