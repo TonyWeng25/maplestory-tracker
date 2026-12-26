@@ -14,6 +14,7 @@ from .nexon import NexonClient, NexonError, world_name, world_type_index
 log = logging.getLogger("tracker")
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config" / "characters.json"
+CULVERT_IGNORE = ROOT / "config" / "culvertignore.txt"
 
 
 LATE_RUN_HOURS = 3     # a late 23:37 run, or the 01:37 run, still belongs to "yesterday"
@@ -32,6 +33,14 @@ def snapshot_day(now: datetime) -> date:
 
 def load_config(path: Path = CONFIG) -> list[dict]:
     return json.loads(Path(path).read_text(encoding="utf-8"))["characters"]
+
+
+def load_culvert_ignore(path: Path = CULVERT_IGNORE) -> set[str]:
+    """Names (lower case) left out of the Culvert views: one per line, "#" starts a comment, no file = nobody."""
+    if not Path(path).exists():
+        return set()
+    lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
+    return {n for n in (line.split("#", 1)[0].strip().lower() for line in lines) if n}
 
 
 def build_snapshot(name: str, responses: dict[str, dict | None], now: datetime) -> dict:

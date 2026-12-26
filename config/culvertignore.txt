@@ -1,0 +1,5 @@
+# Characters left out of everything related to the Culvert score (like a .gitignore).
+# One name per line, upper or lower case. Lines starting with # are ignored.
+# Their scores stay in the database: remove the name to bring them back.
+#
+CrimsonMoon

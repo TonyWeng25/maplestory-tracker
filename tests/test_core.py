@@ -925,3 +925,20 @@ def test_entry_refuses_future_weeks_and_non_finite_scores():
     for bad in ("2099-01-01", "19/12/2026"):
         with pytest.raises(ValueError):
             entry_week(bad)
+
+
+def test_culvert_ignore_list(tmp_path):
+    from tracker import export
+    from tracker.collector import load_culvert_ignore
+    f = tmp_path / "ignore.txt"
+    assert load_culvert_ignore(f) == set()                                 # no file: nobody is left out
+    f.write_text("\ufeff# comment\n\n  HERO1  \nSomeoneElse # alt\n#Hero2\n", encoding="utf-8")
+    assert load_culvert_ignore(f) == {"hero1", "someoneelse"}
+    conn = db.connect(tmp_path / "t.db")
+    for i, n in enumerate(("Hero1", "Hero2")):
+        db.upsert_character(conn, n, "eu", 46, "Solis", "Hero", None, "2026-12-17")
+        db.upsert_weekly(conn, n, "2026-12-17", 100 + i, None, "2026-12-18T00:00:00+00:00")
+    conn.commit()
+    weekly = export.load_frames(tmp_path / "t.db", f)["weekly"]
+    assert list(weekly.character) == ["Hero2"]
+    assert conn.execute("SELECT COUNT(*) FROM weekly_manual").fetchone()[0] == 2      # nothing is deleted

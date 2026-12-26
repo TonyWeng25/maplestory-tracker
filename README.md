@@ -100,6 +100,7 @@ flowchart LR
 maplestory-tracker/
 ├── .github/workflows/          daily snapshot · weekly GMS insights · weekly entry form · add a character
 ├── config/characters.json      tracked characters
+├── config/culvertignore.txt    characters left out of the Culvert views
 ├── tracker/                    Python package
 │   ├── nexon.py                ranking API client (rate-limit aware)
 │   ├── collector.py            9 boards + leaderboard neighbours → 1 snapshot / character / day
@@ -209,6 +210,7 @@ an annotation explains a yellow (incomplete, the next pass resumes) or red (bloc
 |---|---|
 | Enter the weekly **Culvert score** | on the dashboard: type it in the Culvert card → **Record on GitHub** opens a pre-filled form → click **Create**. The *Culvert entry* workflow records it, refreshes the site (about a minute), replies and closes the issue. Or *Actions → Weekly entry → Run workflow* |
 | Track a **new character** | *Actions → Add a character → Run workflow* — the name is checked against the rankings first |
+| Leave a character out of the **Culvert** views | add its name to `config/culvertignore.txt` (one per line, `#` for comments). Its scores stay in the database but disappear from the tiles, totals, records, charts and exports at the next run |
 | Stop tracking a character | remove its line from `config/characters.json` |
 
 ## Troubleshooting

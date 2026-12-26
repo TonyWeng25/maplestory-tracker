@@ -514,6 +514,7 @@
   }
 
   /** "Add a character" GitHub Actions form of this repository (derived from the Pages address). */
+  const IGNORE_URL = () => document.getElementById("repo-link").href.replace(/\/$/, "") + "/edit/main/config/culvertignore.txt";
   function ADD_URL() {
     return document.getElementById("repo-link").href.replace(/\/$/, "") + "/actions/workflows/add-character.yml";
   }
@@ -628,7 +629,8 @@
           <div class="tiles">
             ${tile("EXP / day", counter(pace.reference, "big"), esc(pace.basis || "no history yet"))}
             ${tile("EXP this week", counter(Lt.exp_week, "big"), Lt.rank_week ? `#${int(Lt.rank_week)} weekly ranking` : "Nexon ranking")}
-            ${tile("Culvert", lastWeek ? counter(lastWeek.culvert) : "—", lastWeek ? `week of ${dshort(lastWeek.week_start)}` + (prevWeek ? ` · ${deltaPct(lastWeek.culvert, prevWeek.culvert)}` : "") : "enter it weekly")}
+            ${c.culvert_ignored ? tile("Latest day", counter(h.at(-1).gained, "big"), h.length > 1 ? "EXP on " + dshort(h.at(-1).d) : "")
+              : tile("Culvert", lastWeek ? counter(lastWeek.culvert) : "—", lastWeek ? `week of ${dshort(lastWeek.week_start)}` + (prevWeek ? ` · ${deltaPct(lastWeek.culvert, prevWeek.culvert)}` : "") : "enter it weekly")}
             ${tile("Legion", Lt.legion_level ? counter(Lt.legion_level) : "—", (Lt.raid_power ? "raid power " + big(Lt.raid_power) : "")
               + (Lt.legion_from ? ` · <span title="Legion is account-wide; Nexon only ranks one character per account">via ${esc(Lt.legion_from)}</span>` : ""))}
           </div>
@@ -701,8 +703,10 @@
       <section class="card section reveal" style="--i:1">
         <h2>Culvert score</h2>
         <p class="hint">Weekly (weeks start on Thursday, the GMS reset), entered by hand</p>
-        ${culvertForm(c)}
-        <div class="chart" style="height:320px"><canvas id="ch-culvert"></canvas></div>
+        ${c.culvert_ignored ? `<p class="empty">${esc(c.name)} is left out of the Culvert views.
+            <a href="${IGNORE_URL()}" target="_blank" rel="noopener">Edit the ignore list</a> to bring it back (its scores are kept).</p>`
+          : `${culvertForm(c)}
+        <div class="chart" style="height:320px"><canvas id="ch-culvert"></canvas></div>`}
       </section>`;
     const body = pages[pageOf("characters")]();
     if (keep) {      // new character or page: the selector and the menu stay, everything below is replaced
@@ -1384,7 +1388,8 @@
     const prevRows = rows.filter((r) => r.p);
     const totalExp = sum("exp"), prevExp = prevRows.length === rows.length && rows.length ? prevRows.reduce((a, r) => a + r.p.exp, 0) : null;
     const lvlGain = rows.reduce((a, r) => a + (r.w.to.lvl - r.w.from.lvl), 0);
-    const culverts = rows.filter((r) => r.w.culvert !== null);
+    const raiders = rows.filter((r) => !r.c.culvert_ignored);           // see config/culvertignore.txt
+    const culverts = raiders.filter((r) => r.w.culvert !== null);
     const mvp = [...rows].sort((a, b) => b.w.exp - a.w.exp)[0];
     const bestDay = rows.flatMap((r) => r.w.best ? [{ c: r.c, ...r.w.best }] : []).sort((a, b) => b.exp - a.exp)[0];
     const climb = rows.filter((r) => r.w.rank && r.w.rankFrom).map((r) => ({ c: r.c, d: r.w.rankFrom - r.w.rank })).sort((a, b) => b.d - a.d)[0];
@@ -1427,7 +1432,7 @@
           ${tile("EXP gained", big(totalExp), prevExp !== null ? `${chgBadge(totalExp, prevExp)} ${versus}` : "all characters")}
           ${tile("Levels gained", int(lvlGain), rows.flatMap((r) => r.w.ups).length ? plural(rows.flatMap((r) => r.w.ups).length, "level-up") : "no level-up", "linear-gradient(90deg,#8b6cff,#22d3ee)")}
           ${tile("Culvert", culverts.length ? int(culverts.reduce((a, r) => a + r.w.culvert, 0)) : "—",
-            `${culverts.length} of ${rows.length} entered`, "linear-gradient(90deg,#fbbf24,#f87171)")}
+            `${culverts.length} of ${raiders.length} entered`, "linear-gradient(90deg,#fbbf24,#f87171)")}
           ${tile("Active days", `${int(sum("active"))}<small> / ${int(sum("tracked"))}</small>`, "character-days with EXP", "linear-gradient(90deg,#4ade80,#22d3ee)")}
         </div>
       </section>
@@ -1446,7 +1451,7 @@
             <small>${w.active}/${w.tracked} days</small></div>
           <dl class="rc-stats">
             <div><dt>Class rank</dt><dd>${w.rank ? "#" + int(w.rank) : "—"} ${w.rank && w.rankFrom && w.rank !== w.rankFrom ? `<span class="chg ${w.rank < w.rankFrom ? "up" : "down"}">${w.rank < w.rankFrom ? "▲" : "▼"} ${int(Math.abs(w.rankFrom - w.rank))}</span>` : ""}</dd></div>
-            <div><dt>Culvert</dt><dd>${w.culvert === null ? `<span class="muted">not entered</span>` : int(w.culvert) + " " + (p && p.culvert !== null ? chgBadge(w.culvert, p.culvert) : "")}</dd></div>
+            ${c.culvert_ignored ? "" : `<div><dt>Culvert</dt><dd>${w.culvert === null ? `<span class="muted">not entered</span>` : int(w.culvert) + " " + (p && p.culvert !== null ? chgBadge(w.culvert, p.culvert) : "")}</dd></div>`}
             <div><dt>Best day</dt><dd>${w.best ? `${big(w.best.exp)} <small class="muted">${dayName(w.best.d)}</small>` : "—"}</dd></div>
           </dl>
         </section>`).join("")}</div>`;
@@ -1494,7 +1499,7 @@
         <section class="card reveal" style="--i:2">
           <h2>Culvert per week</h2>
           <p class="hint">Shows at least the last 8 weeks</p>
-          <div class="legend">${chars.map((c) => `<span style="--c:${colorOf(c._i)}">${esc(c.name)}</span>`).join("")}</div>
+          <div class="legend">${chars.filter((c) => !c.culvert_ignored).map((c) => `<span style="--c:${colorOf(c._i)}">${esc(c.name)}</span>`).join("")}</div>
           <div class="chart"><canvas id="cmp-culvert"></canvas></div>
         </section>
       </div>
@@ -1596,7 +1601,7 @@
 
     const ww = windowOf(first, last, days && Math.max(days, 56));
     // Grouped bars: one group per week, one bar per character
-    mount("cmp-culvert", { type: "bar", data: { datasets: chars.map((c) => ({
+    mount("cmp-culvert", { type: "bar", data: { datasets: chars.filter((c) => !c.culvert_ignored).map((c) => ({
       label: c.name, data: (c.weekly || []).filter((x) => x.culvert !== null && (!days || addDays(x.week_start, 6) >= ww.from))
         .map((x) => ({ x: x.week_start, y: x.culvert })),
       backgroundColor: colorOf(c._i), borderRadius: 4, borderSkipped: "start", maxBarThickness: 22,

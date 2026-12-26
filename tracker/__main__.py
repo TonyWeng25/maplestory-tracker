@@ -229,7 +229,9 @@ def cmd_issue_entry(a):
     Args.week = week
     if cmd_weekly(Args) != 0:
         return reply(f"❌ Not recorded: '{Args.character}' is not a tracked character.", 1)
-    return reply(f"✅ Recorded: {Args.character} · Culvert {score:,} · week of {start} (Thursday).", 0)
+    hidden = " It is listed in config/culvertignore.txt, so the dashboard does not show it." \
+        if Args.character.lower() in collector.load_culvert_ignore() else ""
+    return reply(f"✅ Recorded: {Args.character} · Culvert {score:,} · week of {start} (Thursday).{hidden}", 0)
 
 
 def cmd_add_character(a):

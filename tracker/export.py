@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import db, levels
-from .collector import CONFIG, load_config
+from .collector import CONFIG, CULVERT_IGNORE, load_config, load_culvert_ignore
 from .nexon import world_name, world_scope_label
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,7 +19,7 @@ EXPORT_DIR = ROOT / "data" / "export"
 
 
 # ---------------------------------------------------------------- loading
-def load_frames(db_path=db.DEFAULT_DB) -> dict[str, pd.DataFrame]:
+def load_frames(db_path=db.DEFAULT_DB, ignore_path=CULVERT_IGNORE) -> dict[str, pd.DataFrame]:
     conn = db.connect(db_path)
     q = lambda sql: pd.read_sql_query(sql, conn)  # noqa: E731
     frames = {
@@ -34,6 +34,10 @@ def load_frames(db_path=db.DEFAULT_DB) -> dict[str, pd.DataFrame]:
                            ORDER BY n.character, n.board, n.rank"""),
     }
     conn.close()
+    # Characters of config/culvertignore.txt: no Culvert score in any export
+    ignored = load_culvert_ignore(ignore_path)
+    w = frames["weekly"]
+    frames["weekly"] = w[~w.character.str.lower().isin(ignored)].reset_index(drop=True)
     return frames
 
 
@@ -247,8 +251,9 @@ def _safe_img(url) -> str | None:
     return url if host == "nexon.net" or host.endswith(".nexon.net") else None
 
 
-def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG) -> dict:
-    f = load_frames(db_path)
+def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG, ignore_path=CULVERT_IGNORE) -> dict:
+    f = load_frames(db_path, ignore_path)
+    no_culvert = load_culvert_ignore(ignore_path)
     cfg = {c["name"].lower(): c for c in load_config(config_path)} if Path(config_path).exists() else {}
     out = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "copyright": COPYRIGHT,
@@ -284,6 +289,7 @@ def build_dashboard(db_path=db.DEFAULT_DB, config_path=CONFIG) -> dict:
             "pace": {k: _clean(v) for k, v in pace.items()},
             "eta": json.loads(json.dumps(eta, default=_clean)),
             "history": history,
+            "culvert_ignored": ch["name"].lower() in no_culvert,
             "weekly": [{k: _clean(v) for k, v in w.items() if k != "character"}
                        for w in weekly.to_dict("records")],
             # The first level seen is when tracking started, not a level-up
