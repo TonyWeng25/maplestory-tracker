@@ -663,6 +663,15 @@
       ${activityCard(c) || `<div class="notice">The EXP calendar starts with the second daily snapshot.</div>`}
       <div class="grid section">
         <section class="card reveal" style="--i:3">
+          <h2>Level-ups</h2>
+          <p class="hint">First day each level appears in the snapshots</p>
+          ${c.level_ups.length ? `<ul class="timeline">${[...c.level_ups].reverse().map((u, i, arr) => {
+            const prev = arr[i + 1];
+            const days = prev ? Math.round((new Date(u.date) - new Date(prev.date)) / 864e5) : null;
+            return `<li><span><span class="lv">Lv ${u.level}</span>${days !== null ? `<span class="gap">${plural(days, "day")}</span>` : ""}</span><span>${date(u.date)}</span></li>`;
+          }).join("")}</ul>` : `<p class="empty">The first level-up will show up here.</p>`}
+        </section>
+        <section class="card reveal" style="--i:4">
           <div class="row-actions"><div><h2>History</h2><p class="hint" style="margin:0">${plural(h.length, "snapshot")} since ${date(c.first_seen)}</p></div>
             <button class="btn" id="csv">Download CSV</button></div>
           <div class="tbl-wrap tbl-scroll"><table>
@@ -671,15 +680,6 @@
               <td class="num">${big(r.gained)}</td><td class="num">${int(r.r_overall)}</td><td class="num">${int(r.r_world)}</td>
               <td class="num">${int(r.r_job)}</td><td class="num">${int(r.r_job_world)}</td><td class="num">${int(r.legion)}</td><td class="num">${big(r.raid)}</td></tr>`).join("")}</tbody>
           </table></div>
-        </section>
-        <section class="card reveal" style="--i:4">
-          <h2>Level-ups</h2>
-          <p class="hint">First day each level appears in the snapshots</p>
-          ${c.level_ups.length ? `<ul class="timeline">${[...c.level_ups].reverse().map((u, i, arr) => {
-            const prev = arr[i + 1];
-            const days = prev ? Math.round((new Date(u.date) - new Date(prev.date)) / 864e5) : null;
-            return `<li><span><span class="lv">Lv ${u.level}</span>${days !== null ? `<span class="gap">${plural(days, "day")}</span>` : ""}</span><span>${date(u.date)}</span></li>`;
-          }).join("")}</ul>` : `<p class="empty">The first level-up will show up here.</p>`}
         </section>
       </div>`;
     pages.rivals = () => `
