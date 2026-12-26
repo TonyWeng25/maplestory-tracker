@@ -64,6 +64,8 @@ of my class?* and *who plays what at endgame?*
   and only when those days were all tracked.
   A second page, *Month*, sums up a calendar month the same way: EXP and levels, active days and longest streak, best day, class rank
   moves, Culvert scores and growth, one small calendar per character, compared with the same days of the month before.
+- **Analysis** — one page per analysis project, each starting from a question; the first page lists them all with their main
+  result, those shown in other tabs included.
 - **Data health** — opened by the coloured dot next to the update time: seven checks (late or missing snapshots, missing values,
   class neighbours, weekly counts, impossible values, Culvert weeks not entered), a coverage grid per character, the time at
   which Nexon's new data shows up, and the size of the database.

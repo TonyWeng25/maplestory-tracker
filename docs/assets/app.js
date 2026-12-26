@@ -229,6 +229,7 @@
       { id: "overview", label: "Overview" }, { id: "classes", label: "Classes" }, { id: "trends", label: "Trends" },
       { id: "departures", label: "Departures" },
     ],
+    analysis: [{ id: "overview", label: "Projects" }],
   };
   /** Page open in a tab (the first one when the URL names none, or an unknown one). */
   const pageOf = (view) => (PAGES[view].find((p) => p.id === state.page[view]) || PAGES[view][0]).id;
@@ -391,11 +392,14 @@
     state.remount = null;
     state.showPage = null;
     document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
+    const tabs = document.querySelector(".nav"), tab = tabs.querySelector(".on");      // narrow phones: the open tab stays visible
+    if (tab) tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2;
     const view = document.getElementById("view");
     const d = state.data;
     if (!d) return;
     if (state.view !== "characters" && rosterObserver) { rosterObserver.disconnect(); miniRoster().classList.remove("show"); }
     if (state.view === "demographics") renderInsights(view);
+    else if (state.view === "analysis" && d.characters.length) renderAnalysis(view);
     else if (d.error || !d.characters.length) {
       view.innerHTML = `<div class="notice">${esc(d.error || "No character in the database yet.")}
         Run the <b>Daily snapshot</b> workflow, then reload.</div>`;
@@ -407,6 +411,44 @@
     requestAnimationFrame(() => view.querySelectorAll(".xp > i[data-w]").forEach((el) => (el.style.width = el.dataset.w + "%")));
     view.querySelectorAll(".gauge .fill[data-off]").forEach((el) => requestAnimationFrame(() => (el.style.strokeDashoffset = el.dataset.off)));
   }
+
+  // ------------------------------------------------------------------ analysis tab: one page per project
+  function renderAnalysis(view) {
+    state.showPage = render;
+    view.innerHTML = `<div class="page-head view-toolbar ${state.toolbarPinned ? "pinned" : ""}">
+      ${subnav("analysis", "Analysis projects")}</div><div data-an-body></div>`;
+    watchStuck();
+    const body = view.querySelector("[data-an-body]");
+    ANALYSES[pageOf("analysis")](body);
+  }
+
+  const ANALYSES = {
+    overview(body) {
+      const chars = state.data.characters, reg = state.insights?.regions?.[chars[0].region || "eu"], href = (q) => `?view=${q}`;
+      const b = chars.map((c) => ({ c, b: c.benchmark })).filter((x) => x.b?.status === "ok").sort((x, y) => y.b.percentile - x.b.percentile)[0];
+      const r = chars.flatMap((c) => (c.rivals?.above || []).filter((x) => x.date).map((x) => ({ c, x }))).sort((p, q) => (p.x.date < q.x.date ? -1 : 1))[0];
+      const s260 = reg ? reg.jobs.reduce((a, j) => a + (j.ge_260 || 0), 0) : 0, top = reg && [...reg.jobs].sort((x, y) => y.ge_260 - x.ge_260)[0];
+      const wk = reg?.churn?.weeks?.at(-1);
+      const list = [
+        ...PROJECTS.map((p) => ({ ...p, head: p.head() })),
+        { t: "Class benchmark", q: "Am I progressing faster than players of my class at the same rank?", how: "EXP per day against the ~100 class neighbours, over the last 7 days", url: "characters&page=rivals",
+          head: b ? `<b>${esc(b.c.name)}</b> is faster than <b>${Math.round(b.b.percentile)}%</b> of its class neighbours` : "" },
+        { t: "Rivals", q: "Who will I overtake next, and when?", how: "EXP gap and closing speed with the nearest players of the same class and world", url: "characters&page=rivals",
+          head: r ? `Next: <b>${esc(r.c.name)}</b> passes ${esc(r.x.name)} around <b>${dshort(r.x.date)}</b>` : "" },
+        { t: "Class demographics", q: "Which classes are played at endgame, and how does it change?", how: "Weekly count of every class leaderboard, from Lv 260 to 300", url: "demographics",
+          head: top ? `<b>${esc(top.key)}</b> leads with <b>${pct(top.ge_260 / s260 * 100, 1)}</b> of the Lv 260+ characters` : "" },
+        { t: "Leaderboard departures", q: "How many characters leave the rankings each week?", how: "Weekly list of every Lv 290+ character compared with the week before, renames set apart", url: "demographics&page=departures",
+          head: wk ? `<b>${pct(wk.left / wk.base * 100, 2)}</b> of the Lv 290+ characters left in ${plural(wk.days, "day")}` : "First figures after the second weekly list" },
+      ];
+      body.innerHTML = `<section class="card reveal"><div class="eyebrow">Analysis</div><h2>Questions asked to the data</h2>
+          <p class="hint">Each project starts from one question, uses the data collected here every day, and states its limits.</p></section>
+        <div class="grid projects section">${list.map((p, i) => `<a class="card reveal project" style="--i:${i + 1}" href="${href(p.url)}">
+          <div class="eyebrow">${p.t}</div><h2>${p.q}</h2><p class="hint">${p.how}</p>
+          ${p.head ? `<p class="project-head">${p.head}</p>` : ""}<span class="project-go">Open ›</span></a>`).join("")}</div>`;
+    },
+  };
+  /** Projects with a page of their own in this tab. `head`: their main result, in one line. */
+  const PROJECTS = [];
 
   // ------------------------------------------------------------------ data health
   const RANK = { ok: 0, wait: 0, info: 0, warn: 1, bad: 2 };

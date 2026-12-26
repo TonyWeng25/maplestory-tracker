@@ -738,3 +738,15 @@ body { overflow-x: clip; }
 .rc-month i { height: 13px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border); }
 .rc-month i.on { background: color-mix(in srgb, var(--c) var(--a, 100%), var(--surface-2)); border-color: transparent; }
 .rc-month i.none { background: transparent; border-style: dashed; opacity: .6; }
+
+/* Analysis tab */
+.projects { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.project { display: flex; flex-direction: column; color: inherit; text-decoration: none; transition: border-color .2s, transform .2s; }
+.project:hover, .project:focus-visible { border-color: var(--maple-1); transform: translateY(-2px); }
+.project h2 { font-size: 19px; }
+.project .hint { margin-bottom: 14px; }
+.project-head { margin: 0 0 14px; padding: 11px 13px; border-radius: 13px; background: var(--surface-2); font-size: 14px; }
+.project-go { margin-top: auto; font-weight: 800; font-size: 13px; color: var(--maple-1); }
+@media (max-width: 960px) and (min-width: 761px) { .nav button { padding: 7px 11px; font-size: 13px; } }
+@media (max-width: 760px) { .topbar .nav { justify-content: flex-start; gap: 0; } }
+@media (max-width: 480px) { .topbar .nav button { padding: 6px 7px; font-size: 12px; } }
