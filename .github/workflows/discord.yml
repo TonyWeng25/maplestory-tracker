@@ -1,0 +1,61 @@
+# Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
+# Discord recaps at 10:00 in Paris: every day, plus the weekly recap on Thursdays. Level-ups and rivals are
+# announced by the Daily snapshot workflow. Needs the secret DISCORD_WEBHOOK_URL (README, "Discord alerts").
+name: Discord recap
+
+on:
+  schedule:
+    # Backup of the external trigger (cron-job.org, 10:00). A recap already sent is never sent twice.
+    - cron: "20 10 * * *"
+      timezone: "Europe/Paris"
+    - cron: "50 11 * * *"
+      timezone: "Europe/Paris"
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "recap = send it if not sent yet · again = send it again · test = connection test"
+        type: choice
+        options: [recap, again, test]
+        default: recap
+
+permissions:
+  contents: write            # remembers what was sent (data/notified.json)
+
+concurrency:
+  group: tracker-data
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  recap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Send
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          WHAT: ${{ inputs.what }}
+        run: |
+          case "$WHAT" in
+            test)  python -m tracker notify test ;;
+            again) python -m tracker notify recap --force ;;
+            *)     python -m tracker notify recap ;;
+          esac
+      - name: Remember what was sent
+        if: always()
+        run: |
+          git config user.name  "maple-tracker-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/notified.json
+          git diff --cached --quiet && echo "Nothing to remember." && exit 0
+          git commit -m "chore: Discord recap sent"
+          git pull -q --rebase --autostash
+          git push

@@ -38,11 +38,17 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Collect + export
         run: python -m tracker update
+      - name: Discord alerts (level-ups, rivals)
+        continue-on-error: true          # an alert that fails never loses the snapshot
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python -m tracker notify events
       - name: Commit data
         run: |
           git config user.name  "maple-tracker-bot"
           git config user.email "actions@users.noreply.github.com"
           git add data/maplestory.db data/export docs/data/dashboard.json docs/data/insights.json
+          [ ! -f data/notified.json ] || git add data/notified.json     # Discord alerts already sent
           git diff --cached --quiet && echo "Nothing new." && exit 0
           day=$(python -c "from datetime import datetime, timezone; from tracker.collector import snapshot_day; print(snapshot_day(datetime.now(timezone.utc)))")
           git commit -m "data: snapshot $day (run $(date -u +%H:%M) UTC)"

@@ -4,7 +4,7 @@
 import json
 
 import pytest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from tracker import collector, db, levels
@@ -942,3 +942,109 @@ def test_culvert_ignore_list(tmp_path):
     weekly = export.load_frames(tmp_path / "t.db", f)["weekly"]
     assert list(weekly.character) == ["Hero2"]
     assert conn.execute("SELECT COUNT(*) FROM weekly_manual").fetchone()[0] == 2      # nothing is deleted
+
+
+# ---------------------------------------------------------------- Discord alerts
+HOOK = "https://discord.com/api/webhooks/123456/abc-DEF_token"
+
+
+def _alert_db(path):
+    """Hero1 (Lv 290) over 2 weeks: overtakes Slow, is overtaken by Fast, levels up on the last day."""
+    from tracker import levels
+    conn = db.connect(path)
+    base = levels.cumulative_at_level()
+    db.upsert_character(conn, "Hero1", "eu", 46, "Solis", "Hero", None, "2026-12-09")
+    cols = "(snapshot_date, region, job, name, world_id, level, exp, total_exp, rank_job)"
+    for i in range(15):
+        d = (date(2026, 12, 9) + timedelta(days=i)).isoformat()
+        lvl = 291 if i == 14 else 290
+        db.upsert_snapshot(conn, {"character": "Hero1", "snapshot_date": d, "fetched_at": d + "T17:00:00+00:00", "level": lvl,
+                                  "exp": 1000 * i, "total_exp": base[lvl] + 1000 * i, "job": "Hero", "world_id": 46,
+                                  "rank_job": 30 - i, "rank_job_world": 20 - i})
+        if i >= 13:
+            me = base[lvl] + 1000 * i
+            for n, w, gap in (("Slow", 46, 5 if i == 13 else -5), ("Fast", 46, -5 if i == 13 else 5),
+                              ("Elsewhere", 30, 5 if i == 13 else -5), ("Same", 46, 9)):
+                conn.execute(f"INSERT INTO class_peers {cols} VALUES (?,?,?,?,?,?,?,?,?)",
+                             (d, "eu", "Hero", n, w, lvl, 0, me + gap, 1))
+    db.upsert_weekly(conn, "Hero1", "2026-12-10", 100, None, "x")
+    db.upsert_weekly(conn, "Hero1", "2026-12-17", 150, None, "x")
+    conn.commit()
+    return path
+
+
+class _Hook:
+    def __init__(self, ok=True): self.ok, self.got = ok, []
+    def send(self, embeds):
+        if self.ok:
+            self.got += embeds
+        return self.ok
+
+
+def test_discord_events_are_sent_once(tmp_path):
+    from tracker import notify
+    p, st = _alert_db(tmp_path / "t.db"), tmp_path / "s.json"
+    now = datetime(2026, 12, 23, 17, 40, tzinfo=timezone.utc)
+    bad = _Hook(ok=False)
+    assert notify.run("events", p, state_path=st, now=now, hook=bad) == 1 and not st.exists()     # retried next time
+    h = _Hook()
+    assert notify.run("events", p, state_path=st, now=now, hook=h) == 0
+    titles = [e["title"] for e in h.got]
+    assert len(titles) == 3 and "reached level 291" in titles[0]
+    assert "overtook 1 rival" in titles[1] and "Slow" in h.got[1]["description"] and "Elsewhere" not in str(h.got)
+    assert "was overtaken by 1 rival" in titles[2] and "Fast" in h.got[2]["description"]
+    assert notify.run("events", p, state_path=st, now=now, hook=h) == 0 and len(h.got) == 3        # nothing twice
+    late = _Hook()
+    notify.run("events", p, state_path=tmp_path / "s2.json", now=now + timedelta(days=5), hook=late)
+    assert late.got == []                                                                          # old news
+
+
+def test_discord_recaps(tmp_path):
+    from tracker import notify
+    p, st = _alert_db(tmp_path / "t.db"), tmp_path / "s.json"
+    send = lambda *a, **k: notify.run("recap", p, state_path=st, now=datetime(*a, tzinfo=timezone.utc), **k)
+    h = _Hook()
+    assert send(2026, 12, 24, 5, 0, hook=h) == 0 and h.got == []                 # 06:00 in Paris: too early
+    assert send(2026, 12, 24, 9, 0, hook=h) == 0                                 # Thursday 10:00: daily + weekly
+    assert [e["title"] for e in h.got] == ["☀️ Daily recap · Wednesday 23 December", "📅 Weekly recap · 17 December – 23 December"]
+    assert "reached Lv 291" in h.got[0]["fields"][0]["value"]
+    assert "Culvert 150 (+50%)" in h.got[1]["fields"][0]["value"] and "Lv 290 → Lv 291" in h.got[1]["fields"][0]["name"]
+    send(2026, 12, 24, 10, 50, hook=h)
+    assert len(h.got) == 2                                                       # the backup run sends nothing
+    send(2026, 12, 25, 9, 0, hook=h)
+    assert len(h.got) == 3 and "No snapshot for Thursday 24 December" in h.got[2]["title"]
+    # Summer time: 10:00 in Paris is 08:00 UTC
+    s = _Hook()
+    assert send(2027, 7, 1, 8, 0, hook=s) == 0 and len(s.got) == 1
+
+
+def test_discord_webhook_is_never_leaked(caplog):
+    import requests
+    from tracker import notify
+    for bad in ("http://discord.com/api/webhooks/1/a", "https://evil.example/api/webhooks/1/a", HOOK + "\n",
+                "https://discord.com.evil.example/api/webhooks/1/a", HOOK + "/../../x"):
+        with pytest.raises(ValueError) as exc:
+            notify.Webhook(bad)
+        assert "abc-DEF" not in str(exc.value)
+
+    class R:
+        def __init__(self, code, js=None): self.status_code, self.js = code, js
+        def json(self): return self.js
+
+    class S:
+        def __init__(self, *seq): self.seq, self.sent = list(seq), []
+        def post(self, url, **kw):
+            self.sent.append(kw)
+            x = self.seq.pop(0)
+            if isinstance(x, Exception):
+                raise x
+            return x
+
+    waits = []
+    s = S(requests.ConnectionError(f"cannot reach {HOOK}"), R(429, {"retry_after": 1.5}), R(200))
+    with caplog.at_level("INFO"):
+        assert notify.Webhook(HOOK, s, waits.append).send([{"title": "x"}])
+        assert not notify.Webhook(HOOK, S(R(404)), waits.append).send([{"title": "x"}])
+    assert waits == [2, 1.5] and "abc-DEF" not in caplog.text and "ConnectionError" in caplog.text
+    assert s.sent[0]["json"]["allowed_mentions"] == {"parse": []} and s.sent[0]["allow_redirects"] is False
+    assert notify.md("a*b_c@everyone [x](y)") == r"a\*b\_c\@everyone \[x\]\(y\)"

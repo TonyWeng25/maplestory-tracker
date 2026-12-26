@@ -98,7 +98,7 @@ flowchart LR
 
 ```
 maplestory-tracker/
-├── .github/workflows/          daily snapshot · weekly GMS insights · weekly entry form · add a character
+├── .github/workflows/          daily snapshot · weekly GMS insights · Discord recap · weekly entry form · add a character
 ├── config/characters.json      tracked characters
 ├── config/culvertignore.txt    characters left out of the Culvert views
 ├── tracker/                    Python package
@@ -183,6 +183,27 @@ above stay as a backup (a duplicate run finds nothing new and commits nothing).
 
 The token can only start, cancel and read workflow runs of this repository: it cannot change the code or data.
 
+### Discord alerts (optional)
+
+| Message | When |
+|---|---|
+| ⬆️ level-up | right after the daily snapshot that shows it |
+| ⚔️ rival overtaken · 🛡️ rival who overtook you (same class, same world) | right after the daily snapshot |
+| ☀️ daily recap (EXP, class rank, next level of each character) | every day at 10:00, Paris time, about the day before |
+| 📅 weekly recap (EXP, levels, Culvert, best day) | Thursday at 10:00, Paris time, about the GMS week that just ended |
+
+1. **Webhook** — on your own Discord server: channel settings → *Integrations → Webhooks → New Webhook → Copy Webhook URL*.
+   Anyone who has this address can post in the channel: never put it in a file, an issue or a screenshot.
+2. **Secret** — on GitHub: *Settings → Secrets and variables → Actions → New repository secret*, name
+   `DISCORD_WEBHOOK_URL`, value = the address.
+3. **Test** — *Actions → Discord recap → Run workflow → test*.
+4. **On time** — on cron-job.org, copy the *Daily snapshot* job, replace `daily.yml` with `discord.yml` in the address, and set
+   it to every day at 10:00 with the time zone **Europe/Paris** (summer time is then handled).
+   The workflow's own schedule (10:20 and 11:50) is the backup.
+
+`data/notified.json` remembers what was sent: a second run sends nothing twice. Without the secret, nothing is sent and
+nothing fails. To stop the alerts, delete the secret; if the address leaks, delete the webhook in Discord.
+
 **Legion is account-wide.** Nexon's Legion board lists only one character per account (the one that represents
 it) and reports 0 for everyone else, so only that character gets Legion data from Nexon. Tracked characters on
 the same region and world are treated as one account: they get the representative's Legion level, raid power and
@@ -264,6 +285,8 @@ automatically when the tracker opens them.
 - **No secret in the repository.** The workflows only use the built-in `GITHUB_TOKEN` (write access to this
   repository's contents, plus issues for the Culvert form). The personal access token used by cron-job.org
   lives only in cron-job.org (fine-grained, this repository only, *Actions* read/write).
+- **Discord webhook** (optional): kept as an encrypted Actions secret, given only to the step that sends the messages,
+  checked to be a Discord address, and left out of every log and error. Messages cannot ping anyone.
 - **Untrusted input never reaches a shell.** Workflow inputs and issue forms are passed as environment
   variables, never pasted into a script; the tracker keeps them to one short line, checks character names
   (letters and digits, 2–13) and Culvert scores (0 – 10,000,000).
