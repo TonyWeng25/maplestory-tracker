@@ -229,7 +229,8 @@
       { id: "overview", label: "Overview" }, { id: "classes", label: "Classes" }, { id: "trends", label: "Trends" },
       { id: "departures", label: "Departures" },
     ],
-    analysis: [{ id: "overview", label: "Projects" }, { id: "forecast", label: "Forecast accuracy" }],
+    analysis: [{ id: "overview", label: "Projects" }, { id: "forecast", label: "Forecast accuracy" },
+      { id: "profiles", label: "Player profiles" }],
   };
   /** Page open in a tab (the first one when the URL names none, or an unknown one). */
   const pageOf = (view) => (PAGES[view].find((p) => p.id === state.page[view]) || PAGES[view][0]).id;
@@ -527,6 +528,64 @@
       };
       tools.addEventListener("click", pick); body.addEventListener("click", pick);
     },
+
+    profiles(body) {
+      const P = state.insights?.analysis?.profiles;
+      if (!P) { body.innerHTML = `<div class="notice">This project needs at least 8 days of class captures: it starts by itself.</div>`; return; }
+      const G = P.groups, n = P.players, sh = (v, d = 0) => pct(v * 100, d), active = n - G[0].players, col = (i) => RHY_COLOR[i]();
+      const max = Math.max(...G.map((g) => g.players)), steady = G[2].players + G[3].players;
+      const rule = ["no EXP at all", "under 30% of the days", "30% to 79% of the days", "80% of the days or more"];
+      const stack = (rows) => `<div class="stacks">${rows.map((r) => { const t = r.counts.reduce((a, b) => a + b, 0);
+        return `<b>${esc(r.name)}${r.level ? ` <small>Lv ${r.level[0]}–${r.level[1]}</small>` : ""}</b><div class="stack">${r.counts.map((v, i) => v ? `<i style="flex:${v};--c:var(--rhy-${i})" class="r${i}" title="${G[i].label}: ${plural(v, "player")} (${sh(v / t)})">${v / t >= .08 ? sh(v / t) : ""}</i>` : "").join("")}</div>
+          <span class="num">${int(t)}</span>`; }).join("")}</div>`;
+      const legend = `<div class="legend">${G.map((g, i) => `<span style="--c:${col(i)}">${g.label}</span>`).join("")}</div>`;
+      const wk = P.weekday, hi = wk.length ? wk.reduce((a, b) => (b.active > a.active ? b : a)) : null, lo = wk.length ? wk.reduce((a, b) => (b.active < a.active ? b : a)) : null;
+      const reps = wk.length ? Math.min(...wk.map((w) => w.days)) : 0;
+      body.innerHTML = `
+        <section class="card reveal"><div class="eyebrow">Player profiles</div><h2>Who plays how often?</h2>
+          <p class="hint">${int(n)} class neighbours of your characters, sorted by their share of days with EXP gained, ${dshort(P.from)} – ${dshort(P.to)} (${plural(P.days, "day")})</p>
+          <p class="finding"><b>${sh(G[0].players / n)}</b> of these players earned nothing over the period. The <b>${sh(steady / n)}</b> who play at least 3 days in 10 earn <b>${sh(G[2].exp_share + G[3].exp_share)}</b> of all the EXP.</p>
+          <div class="tiles">
+            ${tile("Players", int(n), "tracked most of the period")}
+            ${tile("Active", sh(active / n), `${int(active)} earned EXP at least once`, "linear-gradient(90deg,#4ade80,#22d3ee)")}
+            ${tile("Daily players", sh(G[3].players / n), `${int(G[3].players)} active 8 days in 10 or more`, "linear-gradient(90deg,#8b6cff,#22d3ee)")}
+            ${tile("Top 10%", sh(P.top10), "of the EXP earned by 1 player in 10", "linear-gradient(90deg,#fbbf24,#f87171)")}
+          </div></section>
+        <section class="card section reveal" style="--i:1"><h2>Players per rhythm</h2><p class="hint">A rhythm is the share of days with EXP gained</p>
+          <ul class="bars rhythms">${G.map((g, i) => `<li><span><b>${g.label}</b><small>${rule[i]}</small></span>
+            <div><i style="width:${g.players / max * 100}%;background:var(--rhy-${i})"></i></div><b class="num">${int(g.players)} <small>${sh(g.players / n)}</small></b></li>`).join("")}</ul>
+          <div class="tbl-wrap"><table><thead><tr><th>Rhythm</th><th>Players</th><th>EXP / day</th><th title="Share of a level earned per day, at the player's own level">Level / day</th><th title="Share of the EXP made on the single best day">Best day</th><th>Share of all EXP</th></tr></thead>
+            <tbody>${G.map((g) => `<tr><td>${g.label}</td><td class="num">${int(g.players)}</td><td class="num">${g.per_day ? big(g.per_day) : "—"}</td>
+              <td class="num">${g.levels_day ? (g.levels_day < 1e-4 ? "< 0.01%" : pct(g.levels_day * 100, 2)) : "—"}</td><td class="num">${g.top === null ? "—" : sh(g.top)}</td><td class="num">${sh(g.exp_share)}</td></tr>`).join("")}</tbody></table></div>
+          <p class="hint">EXP / day, level / day and best day: median player of the rhythm.</p></section>
+        <div class="grid g-2 section">
+          <section class="card reveal" style="--i:2"><h2>Active days</h2><p class="hint">Number of players for each number of active days, over ${plural(P.days, "day")}</p>${legend}
+            <div class="chart" style="height:270px"><canvas id="pf-hist"></canvas></div></section>
+          <section class="card reveal" style="--i:3"><h2>Day of the week</h2>
+            <p class="hint">Share of the active players who earned EXP that day. ${reps < 4 ? `<b>Early result:</b> each day was seen ${reps === 1 ? "once" : `${reps} times`} only.` : ""}</p>
+            ${hi ? `<p class="hint">Busiest: <b>${DOW[hi.day === 6 ? 0 : hi.day + 1]}</b> (${sh(hi.active)}), quietest: <b>${DOW[lo.day === 6 ? 0 : lo.day + 1]}</b> (${sh(lo.active)})</p>` : ""}
+            <div class="chart" style="height:250px"><canvas id="pf-week"></canvas></div></section>
+        </div>
+        <div class="grid g-2 section">
+          <section class="card reveal" style="--i:4"><h2>By class</h2><p class="hint">Level range of the players captured, and their rhythms</p>${legend}${stack(P.by_job)}</section>
+          <section class="card reveal" style="--i:5"><h2>By world</h2><p class="hint">Same players, by world</p>${legend}${stack(P.by_world)}</section>
+        </div>
+        <section class="card section reveal" style="--i:6"><h2>Your characters</h2><p class="hint">Same period, same rules</p>
+          <div class="tbl-wrap"><table><thead><tr><th>Character</th><th>Rhythm</th><th>Active days</th><th>EXP / day</th><th>Best day</th><th>More active than</th><th>Same rhythm in the class</th></tr></thead>
+            <tbody>${P.you.map((y) => `<tr><td>${esc(y.name)}</td><td><span class="rhy" style="--c:var(--rhy-${y.rhythm})">${G[y.rhythm].label}</span></td><td class="num">${sh(y.share)}</td><td class="num">${big(y.per_day)}</td>
+              <td class="num">${y.top === null ? "—" : sh(y.top)}</td><td class="num">${y.more_active_than === null ? "—" : `${sh(y.more_active_than)} of ${esc(y.job)}s`}</td><td class="num">${int(y.same_rhythm)} of ${int(y.peers)}</td></tr>`).join("")}</tbody></table></div></section>
+        <section class="card section reveal" style="--i:7"><h2>How to read it</h2><ul class="notes">
+          <li><b>Who is counted</b>: the ~100 players ranked around each of your characters, in their class. It describes your neighbourhood in the rankings, not all of GMS: each class is seen at a different level range.</li>
+          <li><b>Active day</b>: EXP went up between two daily captures. Time spent in the game without earning EXP does not count, and part of a day's EXP can show on the next capture.</li>
+          <li><b>Fixed limits</b> (0, 30% and 80% of the days) rather than automatic clusters: the groups mean the same thing every day and can be compared over time.</li>
+          <li><b>Period</b>: up to ${28} days, sliding. No player other than your characters is named.</li></ul></section>`;
+      const zone = (i) => { const s = i / P.days; return s === 0 ? 0 : s < .3 ? 1 : s < .8 ? 2 : 3; };
+      const o1 = baseOptions({ time: false, yFmt: int });
+      o1.plugins.tooltip.callbacks.title = (it) => plural(Number(it[0].label), "active day");
+      mount("pf-hist", { type: "bar", data: { labels: P.histogram.map((_, i) => i), datasets: [{ label: "Players", data: P.histogram, ...barStyle(P.histogram.map((_, i) => col(zone(i)))), maxBarThickness: 34 }] }, options: o1 });
+      const o2 = baseOptions({ time: false, yFmt: (v) => pct(v, 0) }); o2.scales.y.beginAtZero = true; o2.scales.y.max = 100;
+      mount("pf-week", { type: "bar", data: { labels: wk.map((w) => DOW[w.day === 6 ? 0 : w.day + 1]), datasets: [{ label: "Active players", data: wk.map((w) => w.active * 100), ...barStyle(css("--maple-1")), maxBarThickness: 40 }] }, options: o2 });
+    },
   };
   /** Rhythms, from inactive to daily: an ordered scale, so shades of one hue (grey for no activity). */
   const RHY_COLOR = ["--rhy-0", "--rhy-1", "--rhy-2", "--rhy-3"].map((v) => () => css(v));
@@ -535,6 +594,8 @@
     { t: "Forecast accuracy", q: "How far can a level ETA be trusted?", how: "Past days replayed with six forecasting methods, on ~400 players and your characters", url: "analysis&page=forecast",
       head: () => { const F = state.insights?.analysis?.forecast, H = F?.horizons.find((x) => x.h === 7) || F?.horizons.at(-1), d = H?.rhythms.find((r) => r.id === "daily");
         return H ? `Over ${plural(H.h, "day")}: typical miss of <b>${pct(H.error[F.current] * 100, 0)}</b>${d ? `, <b>${pct(d.error * 100, 0)}</b> for daily players` : ""}` : "Starts after 8 days of captures"; } },
+    { t: "Player profiles", q: "Who plays how often?", how: "~400 players sorted into rhythms by their share of active days, by class and world", url: "analysis&page=profiles",
+      head: () => { const P = state.insights?.analysis?.profiles; return P ? P.groups.map((g) => `<b>${int(g.players)}</b> ${g.label.toLowerCase()}`).join(" · ") : "Starts after 8 days of captures"; } },
   ];
 
   // ------------------------------------------------------------------ data health

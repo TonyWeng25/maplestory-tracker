@@ -68,6 +68,8 @@ of my class?* and *who plays what at endgame?*
   result, those shown in other tabs included.
   - *Forecast accuracy*: past days are replayed to compare six ways of forecasting EXP with what really happened, for
     the ~400 class neighbours and for each of your characters, over 1 to 30 days; also checks the ETA range.
+  - *Player profiles*: the same players sorted into rhythms (inactive, occasional, regular, daily) by their share of active
+    days over up to 28 days, with the number of players, EXP and class / world split of each. Nobody is named.
 - **Data health** — opened by the coloured dot next to the update time: seven checks (late or missing snapshots, missing values,
   class neighbours, weekly counts, impossible values, Culvert weeks not entered), a coverage grid per character, the time at
   which Nexon's new data shows up, and the size of the database.
