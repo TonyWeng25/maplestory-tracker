@@ -377,13 +377,13 @@ table.worlds tr.on td:first-child { color: var(--maple-1); font-weight: 700; }
 .chart-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .chart-toolbar .eyebrow { margin-right: 10px; }
 .toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* Week-on-week change (GMS Insights) */
+/* Week-on-week change (Demographics) */
 .chg { display: inline-block; font-size: 11.5px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chg.up { color: var(--good, #16a34a); }
 .chg.down { color: var(--bad, #e5484d); }
 .chg.flat { color: var(--text-secondary); }
 table.worlds td small .chg { margin-left: 4px; }
-/* Pinned selector bar (Compare, GMS Insights): sticks under the header while scrolling */
+/* Pinned selector bar (Compare, Demographics): sticks under the header while scrolling */
 .view-toolbar.pinned { position: sticky; top: calc(var(--topbar-h, 64px) + 8px); z-index: 30; padding: 8px 10px 8px 16px;
   border: 1px solid var(--border); border-radius: 18px; background: var(--surface-solid);
   box-shadow: 0 12px 30px -18px rgba(0, 0, 0, .35); }
@@ -649,7 +649,7 @@ tbody tr:hover { background: var(--surface-2); }
 .rc-stats dt { color: var(--text-muted); }
 .rc-stats dd { margin: 0; font-weight: 700; text-align: right; }
 
-/* GMS Insights: class trends */
+/* Demographics: class trends */
 .ct-grid { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(240px, 1fr); gap: 22px; margin-top: 12px; }
 @media (max-width: 960px) { .ct-grid { grid-template-columns: 1fr; } }
 .ct-mode button { padding: 6px 12px; font-size: 12.5px; }

@@ -62,7 +62,7 @@ of my class?* and *who plays what at endgame?*
   account and of each character, EXP per day, level-ups, Culvert, active days, class rank moves and automatic
   highlights; ‹ › to browse past weeks. A week in progress is compared with the same days of the previous week,
   and only when those days were all tracked.
-- **GMS Insights** — endgame population per class and world (Lv 260+ to 300), with a level selector that can be
+- **Demographics** — endgame population per class and world (Lv 260+ to 300), with a level selector that can be
   **pinned**, on four pages: *Overview* (key figures, worlds, your characters), *Classes*, *Trends* and *Departures*. The change since the previous week (▲ ▼) is shown on every count, with the classes that moved most.
   The change is a *net* one: characters who reached the level minus characters who left the leaderboards
   (deleted or banned), so a small drop is real, not a bug. A level bracket added mid-week is filled in
@@ -135,7 +135,7 @@ python -m pytest -q
 2. **Settings → Actions → General → Workflow permissions**: select *Read and write permissions*.
 3. **Settings → Pages**: *Deploy from a branch*, branch `main`, folder **`/docs`**.
 4. **Actions → Daily snapshot → Run workflow** to take the first snapshot.
-5. **Actions → Weekly GMS insights → Run workflow** once to fill the GMS Insights tab.
+5. **Actions → Weekly GMS insights → Run workflow** once to fill the Demographics tab.
 6. Open the site at `https://<your-user>.github.io/maplestory-tracker/`.
 
 ### Schedules

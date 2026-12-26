@@ -7,11 +7,14 @@
 
   // ------------------------------------------------------------------ state
   const params = new URLSearchParams(location.search);
+  // "insights" is the former name of the Demographics tab: old links keep working. Unknown names open Characters.
+  const asked = params.get("view") === "insights" ? "demographics" : params.get("view");
+  const firstView = [...document.querySelectorAll("[data-view]")].some((b) => b.dataset.view === asked) ? asked : "characters";
   const state = {
-    view: params.get("view") || "characters",
+    view: firstView,
     active: params.get("c") || null,
     pinned: (() => { try { return localStorage.getItem("mt-pinned") === "1"; } catch (_) { return false; } })(),
-    // Compare / GMS Insights: keep the period or level selector on screen while scrolling
+    // Compare / Demographics: keep the period or level selector on screen while scrolling
     toolbarPinned: (() => { try { return localStorage.getItem("mt-toolbar-pinned") === "1"; } catch (_) { return false; } })(),
     range: (() => {
       const v = params.has("range") ? Number(params.get("range")) : (() => { try { return Number(localStorage.getItem("mt-range") ?? 7); } catch (_) { return 7; } })();
@@ -20,10 +23,7 @@
     remount: null,          // re-draws the time-series charts of the current view when the range changes
     threshold: [260, 270, 280, 285, 290, 295, 300].includes(Number(params.get("lv"))) ? Number(params.get("lv")) : 260,
     recapWeek: /^\d{4}-\d{2}-\d{2}$/.test(params.get("w") || "") ? params.get("w") : null,
-    page: {                 // page open inside each tab that has several (?page=…)
-      characters: params.get("view") !== "insights" ? params.get("page") : null,
-      insights: params.get("view") === "insights" ? params.get("page") : null,
-    },
+    page: { [firstView]: params.get("page") },       // page open inside each tab that has several (?page=…)
     data: null,
     insights: null,
     charts: [],
@@ -217,7 +217,7 @@
       { id: "overview", label: "Overview" }, { id: "activity", label: "Activity" }, { id: "rankings", label: "Rankings" },
       { id: "rivals", label: "Rivals" }, { id: "goals", label: "Goals" }, { id: "culvert", label: "Culvert" },
     ],
-    insights: [
+    demographics: [
       { id: "overview", label: "Overview" }, { id: "classes", label: "Classes" }, { id: "trends", label: "Trends" },
       { id: "departures", label: "Departures" },
     ],
@@ -259,7 +259,7 @@
     if (state.view === "characters") {                               // the selector and the menu stay as they are
       state.keepSelectors = true;
       try { render(); } finally { state.keepSelectors = false; }
-    } else state.showPage?.();                                       // GMS Insights: only the page body changes
+    } else state.showPage?.();                                       // Demographics: only the page body changes
     const nav = document.querySelector(".subnav");
     markPage(nav, a.dataset.page);
     toPageTop(nav);
@@ -387,7 +387,7 @@
     const d = state.data;
     if (!d) return;
     if (state.view !== "characters" && rosterObserver) { rosterObserver.disconnect(); miniRoster().classList.remove("show"); }
-    if (state.view === "insights") renderInsights(view);
+    if (state.view === "demographics") renderInsights(view);
     else if (d.error || !d.characters.length) {
       view.innerHTML = `<div class="notice">${esc(d.error || "No character in the database yet.")}
         Run the <b>Daily snapshot</b> workflow, then reload.</div>`;
@@ -1141,7 +1141,7 @@
   // ------------------------------------------------------------------ pinned selector (mini bar)
   let rosterObserver = null;
   const pinIcon = `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M10.6 1.2l4.2 4.2-1.4 1.4-.7-.7-2.5 2.5.3 3.2-1.4 1.4-2.6-2.6-3.3 3.3-1-1 3.3-3.3L2.9 7l1.4-1.4 3.2.3L10 3.4l-.7-.7z"/></svg>`;
-  /** Pin for a view's selector bar (Compare: period, GMS Insights: level threshold): the bar sticks under the header. */
+  /** Pin for a view's selector bar (Compare: period, Demographics: level threshold): the bar sticks under the header. */
   function toolbarPin(what) {
     return `<button class="pin-btn" data-toolbar-pin aria-pressed="${state.toolbarPinned}" title="Keep the ${what} selector on screen while scrolling">
       ${pinIcon}<span>${state.toolbarPinned ? "Pinned" : "Pin"}</span></button>`;
@@ -1607,7 +1607,7 @@
       { timed: true, empty: "No Culvert score in this date range." });
   }
 
-  // ------------------------------------------------------------------ project 3: GMS insights
+  // ------------------------------------------------------------------ project 3: Demographics
   function renderInsights(view) {
     const ins = state.insights;
     const regionKey = (state.data?.characters?.[0]?.region) || Object.keys(ins?.regions || {})[0];
@@ -1906,7 +1906,7 @@
       });
     }
     function showBody(T) {
-      const body = view.querySelector("[data-ins-body]"), page = pageOf("insights");
+      const body = view.querySelector("[data-ins-body]"), page = pageOf("demographics");
       state.charts.splice(0).forEach((c) => c.destroy());
       view.querySelector(".th-seg").hidden = page === "departures";      // one fixed level there
       const first = S.mode === null;
@@ -1942,16 +1942,16 @@
     }
 
     view.innerHTML = `<div class="page-head view-toolbar ${state.toolbarPinned ? "pinned" : ""}">
-      ${subnav("insights", "GMS Insights pages")}
+      ${subnav("demographics", "Demographics pages")}
       <div class="chart-toolbar">
-        <div><span class="eyebrow">GMS Insights</span><span class="range-note">${region} · week of ${date(R.date)}</span></div>
+        <div><span class="eyebrow">Demographics</span><span class="range-note">${region} · week of ${date(R.date)}</span></div>
         <div class="toolbar-right"><div class="seg th-seg" role="group" aria-label="Level threshold">${ths.map((t) =>
           `<button data-th="${t}" class="${t === S.m.T ? "on" : ""}" aria-pressed="${t === S.m.T}">${lab(t)}</button>`).join("")}</div>
           ${toolbarPin("page menu and the level")}</div></div></div>
       <div data-ins-body></div>`;
     watchStuck();
     showBody(S.m.T);
-    markPage(view.querySelector(".subnav"), pageOf("insights"));
+    markPage(view.querySelector(".subnav"), pageOf("demographics"));
     view.querySelectorAll("[data-th]").forEach((b) => b.addEventListener("click", () => {
       const T = Number(b.dataset.th);
       if (T === S.m.T) return;
