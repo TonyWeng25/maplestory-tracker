@@ -324,7 +324,10 @@ def _same(path: Path, data: dict) -> bool:
 def refresh(db_path=db.DEFAULT_DB) -> bool:
     """Rebuild the exports only if they changed without a new snapshot: a character added to the Culvert ignore list,
     a new version of the tracker, a health check that turned. True when something was written."""
-    changed = not _same(DASHBOARD_JSON, build_dashboard(db_path))
+    dash = build_dashboard(db_path)
+    if not dash["characters"]:                                  # empty or wrong database: never blank the site
+        return False
+    changed = not _same(DASHBOARD_JSON, dash)
     if changed:
         write_dashboard(db_path=db_path)
         write_excel(db_path)
@@ -341,8 +344,8 @@ def _write_json(path: Path, data: dict) -> Path:
     return path
 
 
-def write_dashboard(path: Path = DASHBOARD_JSON, **kw) -> Path:
-    return _write_json(path, build_dashboard(**kw))
+def write_dashboard(path: Path | None = None, **kw) -> Path:
+    return _write_json(path or DASHBOARD_JSON, build_dashboard(**kw))
 
 
 def build_insights(db_path=db.DEFAULT_DB) -> dict:
@@ -452,12 +455,13 @@ def insights_data(db_path=db.DEFAULT_DB, config_path=CONFIG) -> dict:
     return data
 
 
-def write_insights(path: Path = INSIGHTS_JSON, **kw) -> Path:
-    return _write_json(path, insights_data(**kw))
+def write_insights(path: Path | None = None, **kw) -> Path:
+    return _write_json(path or INSIGHTS_JSON, insights_data(**kw))
 
 
 # ---------------------------------------------------------------- Excel + CSV
-def write_excel(db_path=db.DEFAULT_DB, out_dir: Path = EXPORT_DIR) -> Path:
+def write_excel(db_path=db.DEFAULT_DB, out_dir: Path | None = None) -> Path:
+    out_dir = out_dir or EXPORT_DIR
     from openpyxl.chart import LineChart, Reference
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter

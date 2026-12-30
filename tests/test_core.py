@@ -10,6 +10,21 @@ from pathlib import Path
 from tracker import collector, db, levels
 
 FIXTURE = Path(__file__).parent / "fixtures" / "saffronyx_2026-12-04.json"
+ROOT = Path(__file__).parent.parent
+PUBLISHED = [*sorted((ROOT / "docs" / "data").glob("*")), *sorted((ROOT / "data").rglob("*.*"))]
+
+
+@pytest.fixture(autouse=True)
+def real_files_stay_untouched(tmp_path, monkeypatch):
+    """Tests write their exports in a temporary folder; one that changes a real data file fails."""
+    from tracker import export
+    monkeypatch.setattr(export, "DASHBOARD_JSON", tmp_path / "out" / "dashboard.json")
+    monkeypatch.setattr(export, "INSIGHTS_JSON", tmp_path / "out" / "insights.json")
+    monkeypatch.setattr(export, "EXPORT_DIR", tmp_path / "out" / "export")
+    before = {p: p.read_bytes() for p in PUBLISHED}
+    yield
+    changed = [p.name for p, b in before.items() if not p.exists() or p.read_bytes() != b]
+    assert not changed, f"real files changed by a test: {changed}"
 
 
 def test_exp_table_complete():
@@ -1150,6 +1165,7 @@ def test_exports_are_rewritten_only_when_they_change(tmp_path, monkeypatch):
     build = lambda db_path: real(db_path, tmp_path / "none.json", ignore)
     monkeypatch.setattr(export, "build_dashboard", build)
     assert export.refresh(p) is True and export.refresh(p) is False
+    assert export.refresh(tmp_path / "empty.db") is False         # an empty database never blanks the site
     ignore.write_text("hero1")
     assert export.refresh(p) is True
     c = json.loads((tmp_path / "d.json").read_text())["characters"][0]
