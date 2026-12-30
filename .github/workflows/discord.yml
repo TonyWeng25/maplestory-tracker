@@ -1,6 +1,6 @@
 # Maple Tracker — © 2026 Tony WENG. All rights reserved. Unauthorized copying or reuse is prohibited (see LICENSE).
-# Discord recaps at 10:00 in Paris: every day, plus the weekly recap on Thursdays. Level-ups and rivals are
-# announced by the Daily snapshot workflow. Needs the secret DISCORD_WEBHOOK_URL (README, "Discord alerts").
+# Discord newspaper at 10:00 in Paris: The Maple Daily every day (level-ups and rivals included), The Maple Weekly on
+# Thursdays. Needs the secret DISCORD_WEBHOOK_URL (README, "Discord newspaper").
 name: Discord recap
 
 on:

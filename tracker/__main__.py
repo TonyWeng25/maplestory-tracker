@@ -11,7 +11,7 @@
                               record the Culvert score (defaults to the current week)
   add-character NAME [--region eu|na] [--label TXT]
                               check NAME exists in the rankings, then add it to the config
-  notify  events|recap|test   Discord alerts ($DISCORD_WEBHOOK_URL); [--force] sends again
+  notify  recap|test          Discord newspaper ($DISCORD_WEBHOOK_URL); [--force] sends again
   issue-entry                 record a Culvert score sent with the dashboard's GitHub form ($ISSUE_BODY)
 """
 
@@ -291,8 +291,8 @@ def main(argv=None):
     w.set_defaults(fn=cmd_weekly)
     sub.add_parser("issue-entry", help="record a Culvert score from the GitHub form ($ISSUE_BODY)") \
         .set_defaults(fn=cmd_issue_entry)
-    nt = sub.add_parser("notify", help="Discord alerts")
-    nt.add_argument("what", choices=["events", "recap", "test"])
+    nt = sub.add_parser("notify", help="Discord newspaper")
+    nt.add_argument("what", choices=["recap", "test"])
     nt.add_argument("--force", action="store_true", help="send even if already sent, at any hour")
     nt.set_defaults(fn=cmd_notify)
     ac = sub.add_parser("add-character")

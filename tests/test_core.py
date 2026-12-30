@@ -989,53 +989,135 @@ def _alert_db(path):
 
 
 class _Hook:
+    """Keeps the messages: one (embeds, files) per send."""
     def __init__(self, ok=True): self.ok, self.got = ok, []
-    def send(self, embeds):
+    def send(self, embeds, files=()):
         if self.ok:
-            self.got += embeds
+            self.got.append((embeds, files))
         return self.ok
 
 
-def test_discord_events_are_sent_once(tmp_path):
+def _paper(p, st, *when, **k):
     from tracker import notify
-    p, st = _alert_db(tmp_path / "t.db"), tmp_path / "s.json"
-    now = datetime(2026, 12, 23, 17, 40, tzinfo=timezone.utc)
-    bad = _Hook(ok=False)
-    assert notify.run("events", p, state_path=st, now=now, hook=bad) == 1 and not st.exists()     # retried next time
-    h = _Hook()
-    assert notify.run("events", p, state_path=st, now=now, hook=h) == 0
-    titles = [e["title"] for e in h.got]
-    assert len(titles) == 3 and "reached level 291" in titles[0]
-    assert "overtook 1 rival" in titles[1] and "Slow" in h.got[1]["description"] and "Elsewhere" not in str(h.got)
-    assert "was overtaken by 1 rival" in titles[2] and "Fast" in h.got[2]["description"]
-    assert notify.run("events", p, state_path=st, now=now, hook=h) == 0 and len(h.got) == 3        # nothing twice
-    late = _Hook()
-    notify.run("events", p, state_path=tmp_path / "s2.json", now=now + timedelta(days=5), hook=late)
-    assert late.got == []                                                                          # old news
+    h = k.pop("hook", None) or _Hook()
+    return notify.run("recap", p, state_path=st, now=datetime(*when, tzinfo=timezone.utc), hook=h, fetch=lambda c: {}, **k), h.got
 
 
-def test_discord_recaps(tmp_path):
-    from tracker import notify
+def test_daily_paper_tells_level_ups_and_rivals(tmp_path):
     p, st = _alert_db(tmp_path / "t.db"), tmp_path / "s.json"
-    send = lambda *a, **k: notify.run("recap", p, state_path=st, now=datetime(*a, tzinfo=timezone.utc), **k)
-    h = _Hook()
-    assert send(2026, 12, 24, 5, 0, hook=h) == 0 and h.got == []                 # 06:00 in Paris: too early
-    assert send(2026, 12, 24, 9, 0, hook=h) == 0                                 # Thursday 10:00: daily + weekly
-    assert [e["title"] for e in h.got] == ["☀️ Daily recap · Wednesday 23 December", "📅 Weekly recap · 17 – 23 December"]
-    assert "reached Lv 291" in h.got[0]["fields"][0]["value"]
-    assert "Culvert 150 (+50%)" in h.got[1]["fields"][0]["value"] and "Lv 290 → Lv 291" in h.got[1]["fields"][0]["name"]
-    send(2026, 12, 24, 10, 50, hook=h)
-    assert len(h.got) == 2                                                       # the backup run sends nothing
-    send(2026, 12, 25, 9, 0, hook=h)
-    assert len(h.got) == 3 and "No snapshot for Thursday 24 December" in h.got[2]["title"]
-    # Summer time: 10:00 in Paris is 08:00 UTC
-    s = _Hook()
-    assert send(2027, 7, 1, 8, 0, hook=s) == 0 and len(s.got) == 1
+    assert _paper(p, st, 2026, 12, 24, 5, 0) == (0, [])                          # 06:00 in Paris: too early
+    code, _ = _paper(p, st, 2026, 12, 24, 9, 0, hook=_Hook(ok=False))
+    assert code == 1 and not st.exists()                                         # not sent: tried again next time
+    code, got = _paper(p, st, 2026, 12, 24, 9, 0)                                # Thursday 10:00: daily + weekly
+    assert code == 0 and len(got) == 2
+    embeds, files = got[0]
+    assert files[0][0] == "front.png" and files[0][1][:4] == b"\x89PNG"
+    assert files[0][2].startswith("The Maple Daily, Wednesday 23 December 2026. Hero1 reaches level 291!")
+    news, card = embeds[0]["description"], embeds[1]
+    assert "**Hero1** reached **level 291**" in news and "overtook **Slow**" in news and "overtaken by **Fast**" in news
+    assert "Elsewhere" not in str(embeds)                                        # another world
+    assert "LEVEL UP!** Lv 290 → **Lv 291**" in card["description"]
+    assert "**#6** Hero in Solis 📈 +1" in card["description"] and "#16" not in str(embeds)   # Solis rank, not GMS EU's
+    assert card["thumbnail"]["url"] == "attachment://c0.png" and files[1][0] == "c0.png" and "who" not in card
+    embeds, files = got[1]
+    assert files[0][2].startswith("The Maple Weekly, 17 – 23 December 2026.")
+    assert "Culvert **150** (+50%)" in embeds[0]["description"] and "Lv 290 → **Lv 291**" in embeds[0]["description"]
+    assert _paper(p, st, 2026, 12, 24, 10, 50) == (0, [])                        # the backup run sends nothing
+    _, got = _paper(p, st, 2026, 12, 25, 9, 0)
+    assert len(got) == 1 and "No edition for Thursday 24 December" in got[0][0][0]["title"] and got[0][1] == []
+    assert len(_paper(p, tmp_path / "s2.json", 2027, 7, 1, 8, 0)[1]) == 1        # summer time: 10:00 is 08:00 UTC
+    assert _paper(p, tmp_path / "s3.json", 2027, 7, 1, 6, 0)[1] == []
+
+
+def test_paper_tells_a_day_off_from_a_day_without_nexon(tmp_path):
+    from tracker import export, journal
+    p = _alert_db(tmp_path / "t.db")
+    conn = db.connect(p)
+    hero = conn.execute("SELECT total_exp FROM snapshots WHERE snapshot_date = '2026-12-14'").fetchone()[0]
+    conn.execute("UPDATE snapshots SET total_exp = ? WHERE snapshot_date = '2026-12-15'", (hero,))
+    conn.execute("DELETE FROM class_peers")
+    days = ["2026-12-14", "2026-12-15", "2026-12-16"]
+
+    def peers(moved):
+        conn.execute("DELETE FROM class_peers")
+        for k, d in enumerate(days):
+            for n in range(25):
+                conn.execute("INSERT INTO class_peers (snapshot_date, region, job, name, world_id, level, exp, total_exp, rank_job)"
+                             " VALUES (?, 'eu', 'Hero', ?, 46, 280, 0, ?, 1)", (d, f"P{n}", 1000 + (k == 2) + (moved and k == 1 and n == 0)))
+        conn.commit()
+        f = export.load_frames(p)["peers"]
+        return export.build_dashboard(p), f
+    off, none = (journal.daily(*peers(m), "2026-12-15") for m in (True, False))
+    assert off["page"]["kicker"] == "Day off" and "💤 no EXP" in str(off["embeds"])
+    assert none["page"]["headline"] == "No news from Nexon" and none["embeds"] == []
+    assert none["page"]["days"][-1] == {"label": "Tue", "values": None, "total": "—"}
+    after = journal.daily(*peers(False), "2026-12-16")                           # what was missing is counted, and said
+    assert after["page"]["numbers"][0] == ("2.00 K", "EXP in 2 days") and "covers 2 days" in after["embeds"][0]["description"]
+
+
+def test_pictures_accept_anything_and_never_stop_the_paper(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    from tracker import export, frontpage, journal, notify
+    p = _alert_db(tmp_path / "t.db")
+    dash, peers = export.build_dashboard(p), export.load_frames(p)["peers"]
+    ed = journal.daily(dash, peers, "2026-12-23")
+    ed["page"].update(headline="W" * 90 + " " + "very long words " * 30, text="x" * 400, people=[("ÀéîöÑ" * 9, "#112233")] * 8)
+    buf = io.BytesIO()
+    Image.new("RGBA", (90, 120), (255, 0, 0, 255)).save(buf, "PNG")
+    good = "https://msavatar1.nexon.net/Character/ABC"
+
+    class R:
+        def __init__(self, content, code=200): self.content, self.status_code = content, code
+
+    class S:
+        def __init__(self, r): self.r, self.urls = r, []
+        def get(self, url, **k):
+            self.urls.append(url)
+            assert k["allow_redirects"] is False
+            return self.r
+    sprite = frontpage.fetch_sprite(good, S(R(buf.getvalue())))
+    assert sprite.size == (90, 120)
+    assert frontpage.render(ed["page"], sprite).size == (frontpage.W, frontpage.H)
+    s = S(R(buf.getvalue()))
+    for bad in (None, "", "http://msavatar1.nexon.net/a", "https://nexon.net.evil.example/a", "https://evil.example/.nexon.net/a",
+                "https://a@evil.example/x.nexon.net/a", good + "\n"):
+        assert frontpage.fetch_sprite(bad, s) is None
+    assert s.urls == []                                                          # only Nexon is ever asked
+    assert frontpage.fetch_sprite(good, S(R(b"<html>"))) is None and frontpage.fetch_sprite(good, S(R(b"", 404))) is None
+    # Drawing fails: the same news go out as text
+    monkeypatch.setattr(frontpage, "render", lambda *a: 1 / 0)
+    ed = journal.daily(dash, peers, "2026-12-23")
+    embeds, files = notify.print_edition(ed, dash["characters"], {})
+    assert files == [] and "The Maple Daily" in embeds[0]["title"] and "reaches level 291" in embeds[0]["description"]
+    assert "thumbnail" not in str(embeds) and "who" not in embeds[2]
+
+
+def test_message_with_pictures_is_well_formed(monkeypatch):
+    import requests
+    from tracker import notify
+    monkeypatch.setenv("GITHUB_REPOSITORY", "Some/repo")
+    seen = []
+
+    class S:
+        def post(self, url, timeout, allow_redirects, **kw):
+            seen.append(requests.Request("POST", url, **kw).prepare())
+            r = requests.Response()
+            r.status_code = 200
+            return r
+    assert notify.Webhook(HOOK, S()).send([{"title": "é"}], [("front.png", b"PNGDATA", "alt text")])
+    body = seen[0].body
+    assert seen[0].headers["Content-Type"].startswith("multipart/form-data") and b"PNGDATA" in body
+    assert b'name="files[0]"; filename="front.png"' in body and b'name="payload_json"' in body
+    sent = json.loads(body.split(b'name="payload_json"')[1].split(b"\r\n\r\n", 1)[1].split(b"\r\n--", 1)[0])
+    assert sent["attachments"] == [{"id": 0, "filename": "front.png", "description": "alt text"}]
+    assert sent["avatar_url"] == "https://some.github.io/repo/assets/apple-touch-icon.png"
+    assert sent["allowed_mentions"] == {"parse": []}
 
 
 def test_discord_webhook_is_never_leaked(caplog):
     import requests
-    from tracker import notify
+    from tracker import journal, notify
     for bad in ("http://discord.com/api/webhooks/1/a", "https://evil.example/api/webhooks/1/a", HOOK + "\n",
                 "https://discord.com.evil.example/api/webhooks/1/a", HOOK + "/../../x"):
         with pytest.raises(ValueError) as exc:
@@ -1062,7 +1144,7 @@ def test_discord_webhook_is_never_leaked(caplog):
         assert not notify.Webhook(HOOK, S(R(404)), waits.append).send([{"title": "x"}])
     assert waits == [2, 1.5] and "abc-DEF" not in caplog.text and "ConnectionError" in caplog.text
     assert s.sent[0]["json"]["allowed_mentions"] == {"parse": []} and s.sent[0]["allow_redirects"] is False
-    assert notify.md("a*b_c@everyone [x](y)") == r"a\*b\_c\@everyone \[x\]\(y\)"
+    assert journal.md("a*b_c@everyone [x](y)") == r"a\*b\_c\@everyone \[x\]\(y\)"
 
 
 def test_health_report(tmp_path):
